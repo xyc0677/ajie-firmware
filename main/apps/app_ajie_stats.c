@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
 #include "ajie_focus.h"
 #include "ajie_highlights.h"
@@ -35,7 +36,7 @@
 #include "ui_kit.h"
 #include "ui_menu.h"
 
-extern const app_desc_t app_ajie_stats_book, app_ajie_heatmap, app_ajie_stats_more, app_ajie_profile, app_ajie_achievements;
+extern const app_desc_t app_ajie_year, app_ajie_stats_book, app_ajie_heatmap, app_ajie_stats_more, app_ajie_profile, app_ajie_achievements;
 extern const app_desc_t app_ajie_timer, app_ajie_day;
 
 #define GAP 14
@@ -53,7 +54,8 @@ extern const app_desc_t app_ajie_timer, app_ajie_day;
 #define TILES 4
 #define CHART_H 270
 #define CONT_H 190
-#define NOTE_ROW_H 160
+#define NOTE_ROW_H 150
+#define NOTES_TOP (CONTENT_Y + 108)  // 书摘列表上沿，上面是书名行与“阅读曲线”键 / Top of the notes list, below the title row and the curve button
 #define CAL_CELL_W 84
 #define CAL_CELL_H 80
 #define CAL_GAP 4
@@ -129,12 +131,12 @@ static int old_page_count(void) {
 }
 
 static int notes_page_count(void) {
-    const int rows = (AJ_H - 70 - (CONTENT_Y + 80)) / NOTE_ROW_H;
+    const int rows = (AJ_H - 70 - (NOTES_TOP)) / NOTE_ROW_H;
     const int n = s_notes_ok ? ajie_hl_count() : 0;
     return n <= rows ? 1 : (n + rows - 1) / rows;
 }
 
-static int notes_rows(void) { return (AJ_H - 70 - (CONTENT_Y + 80)) / NOTE_ROW_H; }
+static int notes_rows(void) { return (AJ_H - 70 - (NOTES_TOP)) / NOTE_ROW_H; }
 
 static int page_count(void) {
     if (s_tab == TAB_JOURNAL) return 1 + old_page_count();
@@ -235,6 +237,33 @@ static void draw_week_chart(uint8_t* fb, EpdRect r) {
 
 static const aj_book_t* last_book(void) { return ajie_library_last(); }
 
+// 年度读书目标卡：今年读完几本 / 目标，点进年度阅读报告。/ Year goal card: books finished this year vs the goal; tap for the year report.
+static EpdRect year_rect(void) { return (EpdRect){ AJ_MARGIN, cont_rect().y + CONT_H + GAP, AJ_W - 2 * AJ_MARGIN, 104 }; }
+
+static void draw_year_card(uint8_t* fb) {
+    const EpdRect r = year_rect();
+    aj_card(fb, r);
+    const int sh = aj_style() == 0 ? 6 : 0;
+    const int32_t t = ajie_stats_today();
+    int y = 0;
+    if (t >= 0) ajie_stats_civil(t, &y, NULL, NULL, NULL);
+    const int fin = t >= 0 ? ajie_stats_year_finished(y) : -1, goal = ajie_stats_year_goal();
+    char line[64];
+    if (fin < 0) snprintf(line, sizeof(line), "%s", aj_tr("年度读书目标"));
+    else snprintf(line, sizeof(line), aj_tr("%d 年读书目标"), y);
+    aj_text_t(fb, r.x + 24, r.y + 10, AJ_PX_TINY, line, true, AJ_T_INK, 15);
+    if (fin < 0) snprintf(line, sizeof(line), aj_tr("联网对时后统计 · 目标 %d 本"), goal);
+    else snprintf(line, sizeof(line), aj_tr("已读完 %d / %d 本"), fin, goal);
+    aj_text_fit_t(fb, r.x + 24, r.y + 34, r.width - sh - 130, AJ_PX_BODY, line, true, AJ_T_INK, 15);
+    // 纯黑白进度条。/ Pure black-and-white progress bar.
+    const EpdRect bar = { r.x + 24, r.y + r.height - sh - 20, r.width - sh - 130, 14 };
+    aj_fill(fb, bar, AJ_INK);
+    aj_fill(fb, (EpdRect){ bar.x + 3, bar.y + 3, bar.width - 6, bar.height - 6 }, AJ_WHITE);
+    const int pct = fin > 0 && goal > 0 ? (fin * 100 / goal > 100 ? 100 : fin * 100 / goal) : 0;
+    if (pct > 0) aj_fill(fb, (EpdRect){ bar.x + 5, bar.y + 5, (bar.width - 10) * pct / 100, bar.height - 10 }, AJ_INK);
+    aj_text_right_t(fb, r.x + r.width - sh - 24, r.y + (r.height - sh) / 2 - AJ_PX_SMALL / 2 - 2, AJ_PX_SMALL, "年度报告", true, AJ_T_INK, 15);
+}
+
 static void draw_continue(uint8_t* fb, EpdRect r) {
     aj_card(fb, r);
     const int sh = aj_style() == 0 ? 6 : 0;
@@ -276,6 +305,7 @@ static void render_journal_summary(uint8_t* fb) {
     aj_st_metric(fb, (EpdRect){ AJ_MARGIN + cw + GAP, y, cw, CARD_H }, "已存书摘", v, "条", NULL);
     draw_week_chart(fb, chart_rect());
     draw_continue(fb, cont_rect());
+    draw_year_card(fb);
 }
 
 /* ---- 手记：入口与书籍列表（原统计首页）/ Journal: entries and the book list (the old stats home) ---- */
@@ -435,6 +465,7 @@ static void render_calendar(app_ctx_t* ctx, uint8_t* fb) {
 /* ---- 书摘 / Highlights ---- */
 
 static EpdRect nb_prev(void) { return (EpdRect){ AJ_MARGIN, CONTENT_Y, 84, 64 }; }
+static EpdRect nb_curve(void) { return (EpdRect){ AJ_W - AJ_MARGIN - 190, CONTENT_Y + 70, 190, 36 }; }
 static EpdRect nb_next(void) { return (EpdRect){ AJ_W - AJ_MARGIN - 84, CONTENT_Y, 84, 64 }; }
 
 // 装载 s_nbook 这本书的书摘（读 TF 卡的 JSON），书不在书架就当没有。进页和换书时调用，不在 render 里。
@@ -466,12 +497,13 @@ static void render_notes(app_ctx_t* ctx, uint8_t* fb) {
     char line[48];
     snprintf(line, sizeof(line), "共 %d 条书摘", cnt);
     aj_text_t(fb, AJ_MARGIN, CONTENT_Y + 74, AJ_PX_TINY, line, false, AJ_T_INK, 15);
+    aj_button(fb, nb_curve(), "阅读曲线", false);  // 进这本书的近 30 天曲线 / this book's 30-day curve
     if (cnt == 0) {
         aj_text_center_t(fb, AJ_W / 2, CONTENT_Y + 240, AJ_PX_BODY, s_notes_ok ? "这本书还没有书摘" : "这本书不在书架里", false, AJ_T_INK, 15);
         return;
     }
     const int rows = notes_rows(), page = clamp_page(ctx);
-    const int top = CONTENT_Y + 80;
+    const int top = NOTES_TOP;
     for (int i = 0; i < rows; i++) {
         const int k = page * rows + i;
         if (k >= cnt) break;
@@ -580,6 +612,7 @@ static app_redraw_t stats_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) 
                 if (b) ajie_open_book_from(ctx, b, cont_rect());
                 return APP_REDRAW_NONE;
             }
+            if (ui_rect_hit(year_rect(), ev->x0, ev->y0)) { ctx->request_app = &app_ajie_year; return APP_REDRAW_NONE; }
             if (ui_rect_hit(chart_rect(), ev->x0, ev->y0)) { ctx->leaf = 1; return APP_REDRAW_PAGE; }
             return APP_REDRAW_NONE;
         }
@@ -630,7 +663,12 @@ static app_redraw_t stats_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) 
     // 书摘：箭头换书，点一条打开这本书。/ Highlights: arrows change book, a tap opens the book.
     if (ui_rect_hit_pad(nb_prev(), ev->x0, ev->y0)) return step_book(ctx, -1);
     if (ui_rect_hit_pad(nb_next(), ev->x0, ev->y0)) return step_book(ctx, 1);
-    if (ev->y0 >= CONTENT_Y + 80) {
+    if (ui_rect_hit_pad(nb_curve(), ev->x0, ev->y0)) {
+        const aj_book_stat_t* cb = ajie_stats_book_at(s_nbook);
+        if (cb) { ajie_stats_set_focus_book(cb->hash); ctx->request_app = &app_ajie_stats_book; }
+        return APP_REDRAW_NONE;
+    }
+    if (ev->y0 >= NOTES_TOP) {
         const aj_book_stat_t* b = ajie_stats_book_at(s_nbook);
         const int idx = b ? aj_st_library_index(b->hash) : -1;
         if (idx >= 0) ajie_open_book(ctx, ajie_library_at(idx));

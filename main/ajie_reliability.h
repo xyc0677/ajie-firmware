@@ -36,6 +36,13 @@ bool ajie_rel_safe_mode(void);
 bool ajie_rel_auto_net_allowed(void);
 /// 低电量省电生效中（≤10%、未充电、开关打开）。/ Low-battery saving is active (≤10%, not charging, switch on).
 bool ajie_rel_low_power(void);
+/// 低电量“精简”档（≤20%、未充电、开关打开）：整屏刷新间隔拉长、不做借机整屏整理与静置整理、降低 PMU 轮询频率。
+/// / Lean tier (<=20%, not charging, switch on): longer full-refresh interval, no opportunistic whole-screen settle or idle settle, slower PMU polling.
+bool ajie_rel_lean(void);
+/// 主循环每轮告诉这里现在是不是在读书，剩余时间估算按读书/待机分开算。/ The loop tells whether a book is being read; the time-left estimate is kept separately for reading and standby.
+void ajie_rel_set_reading(bool reading);
+/// 按最近的放电斜率估算剩余使用分钟数；数据不足返回 -1。/ Minutes of use left from the recent discharge slope; -1 when there is not enough data.
+int ajie_rel_est_minutes(bool reading);
 /// 自动休眠分钟数：省电时最多 2 分钟。/ Auto-sleep minutes: at most 2 while saving power.
 int ajie_rel_auto_sleep_min(void);
 

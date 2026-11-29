@@ -5,12 +5,14 @@
 // (a real 4bpp physical framebuffer, all four rotations).
 #pragma once
 #include "../ajie_preview/stubs/epdiy.h"
+#ifndef AJ_STUB_EPD_ROTATION  // 预览桩已经定义就不再重复 / the preview stub may already define it
 enum EpdRotation {
     EPD_ROT_LANDSCAPE = 0,
     EPD_ROT_PORTRAIT = 1,
     EPD_ROT_INVERTED_LANDSCAPE = 2,
     EPD_ROT_INVERTED_PORTRAIT = 3,
 };
+#endif
 int epd_width(void);
 int epd_height(void);
 enum EpdRotation epd_get_rotation(void);

@@ -6,6 +6,7 @@
  * AJie Calibre wireless (device side). See ajie_calibre.h.
  */
 #include "ajie_calibre.h"
+#include "transfer_name.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -291,20 +292,10 @@ static cJSON* init_reply(const cJSON* p) {
 static void safe_name(const char* lpath, char* out, size_t n) {
     const char* b = strrchr(lpath, '/');
     b = b ? b + 1 : lpath;
-    size_t k = 0;
-    for (const unsigned char* p = (const unsigned char*)b; *p && k + 1 < n; p++) {
-        if (*p < 0x20 || strchr("\\/:*?\"<>|", *p)) continue;
-        out[k++] = (char)*p;
-    }
-    out[k] = 0;
-    // 截断时别切断 UTF-8 多字节。/ Do not cut a UTF-8 sequence when truncated.
-    while (k > 0 && ((unsigned char)out[k - 1] & 0xC0) == 0x80) k--;
-    if (k > 0 && ((unsigned char)out[k - 1] & 0x80)) {
-        // 补回完整的末字符或去掉残缺的首字节。/ Keep a complete last char or drop a dangling lead byte.
-        const unsigned char lead = (unsigned char)out[k - 1];
-        const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
-        if (strlen(out) - (k - 1) < need) out[k - 1] = 0;
-    }
+    // 与传书网页同一套整理：去非法字符、去站点标记、按 UTF-8 字符截断并保留扩展名（以前直接截尾会把扩展名切掉）。
+    // The same tidying as the transfer page: drop illegal characters and site tags, truncate on character boundaries and keep
+    // the extension (a plain tail cut used to chop the extension off).
+    if (!transfer_name_sanitize(b, out, n)) out[0] = 0;
 }
 
 static bool ext_ok(const char* name) {

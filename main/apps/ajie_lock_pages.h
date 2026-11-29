@@ -53,6 +53,9 @@ int ajie_guard_limit_min(void);
 
 /* ---- app_ajie_users.c ---- */
 /// 改名键盘：id = -1 新建用户。/ Name keyboard: id -1 creates a user.
+/// id >= 0 改该用户名，-1 新建用户，-2 改设备名称。/ id >= 0 renames that user, -1 creates one, -2 edits the device name.
 void ajie_namekb_for(int id);
+/// 打开共用输入页改名：id -1 新建用户，-2 设备名称，>=0 改这个用户。/ Open the shared input page: id -1 creates a user, -2 edits the device name, >=0 renames that user.
+void ajie_namekb_open(app_ctx_t* ctx, int id);
 /// 儿童模式设置页的目标用户。/ Target user of the kid settings page.
 void ajie_kid_page_for(int id);

@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "ajie_cover_gen.h"
 #include "ajie_prefs.h"
 #include "ajie_userdata.h"
 #include "book_comic.h"
@@ -149,12 +150,20 @@ static void title_from_name(aj_book_t* b, const char* name) {
     if (dot && dot != b->title) *dot = 0;
 }
 
+// 缓存头里 pad[0] = 1 表示缓存的是生成封面（不是书里的图）。/ pad[0] = 1 in the cache head marks a generated cover (not the book's own image).
+#define COVER_GENERATED 1
+
 static void read_cache_head(aj_book_t* b, uint8_t* state) {
-    if (!b->epub) {
+    const bool gen = ajie_prefs_gen_cover();
+    if (!b->epub && !gen) {
         *state = AJ_COVER_NONE;
         b->meta_ready = true;
         return;
     }
+    // 没有可读元数据的格式（TXT 等）书名来自文件名，不需要解析；有缓存头就用，没有就等生成。
+    // Formats without readable metadata (TXT...) take the title from the file name, nothing to parse; use the cache head when
+    // there is one, otherwise wait to be generated.
+    if (!b->epub) b->meta_ready = true;
     *state = AJ_COVER_PENDING;
     char path[64];
     cache_path(b, path, sizeof(path));
@@ -166,12 +175,15 @@ static void read_cache_head(aj_book_t* b, uint8_t* state) {
         h.author[sizeof(h.author) - 1] = 0;
         h.series[sizeof(h.series) - 1] = 0;
         h.publisher[sizeof(h.publisher) - 1] = 0;
-        if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
-        copy_utf8(b->author, sizeof(b->author), h.author);
-        copy_utf8(b->series, sizeof(b->series), h.series);
-        copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
+        if (b->epub) {
+            if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
+            copy_utf8(b->author, sizeof(b->author), h.author);
+            copy_utf8(b->series, sizeof(b->series), h.series);
+            copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
+        }
         b->meta_ready = true;
-        *state = h.has_cover ? AJ_COVER_IMAGE : AJ_COVER_NONE;
+        if (h.has_cover) *state = (h.pad[0] == COVER_GENERATED && !gen) ? AJ_COVER_NONE : AJ_COVER_IMAGE;
+        else *state = gen ? AJ_COVER_PENDING : AJ_COVER_NONE;  // 没有封面图：开着“生成封面”就等着生成 / No image: wait to generate when enabled
     }
     fclose(f);
 }
@@ -354,8 +366,9 @@ static int scan(bool force) {
     char sig[sizeof(s_sig)];
     read_pico_sd_info_t info = {0};
     (void)read_pico_sd_get_info(&info);
-    snprintf(sig, sizeof(sig), "%s|%s|%llu|%s", n > 0 ? roots[0].path : "", n > 1 ? roots[1].path : "",
-             (unsigned long long)(info.mounted ? info.capacity_bytes : 0), ajie_prefs_shelf_dir());
+    const bool gen = ajie_prefs_gen_cover();
+    snprintf(sig, sizeof(sig), "%s|%s|%llu|%s|%d", n > 0 ? roots[0].path : "", n > 1 ? roots[1].path : "",
+             (unsigned long long)(info.mounted ? info.capacity_bytes : 0), ajie_prefs_shelf_dir(), gen ? 1 : 0);
     const unsigned rev = book_store_revision(), fg = book_progress_forget_generation();
     const unsigned pg = book_progress_generation();
     const char* user = ajie_user_dir();
@@ -376,7 +389,10 @@ static int scan(bool force) {
         return s_count;
     }
     const int64_t t0 = esp_timer_get_time();
-    old_begin();
+    // “生成封面”开关变了：上次的封面状态不能沿用，重新按缓存头判断。 / The generated-cover switch changed: the previous cover states cannot be reused.
+    static int s_last_gen = -1;
+    if (s_last_gen == (gen ? 1 : 0)) old_begin();
+    s_last_gen = gen ? 1 : 0;
     const int reused_from = s_count;
     s_count = 0;
     for (int r = 0; r < n && s_count < AJ_LIBRARY_MAX; r++) scan_dir(roots[r].path, 0);
@@ -464,13 +480,22 @@ bool ajie_cover_prepare(int index) {
     uint8_t* data = NULL;
     size_t len = 0;
     cover_head_t h = { .magic = { 'A', 'J', 'C', '2' }, .size = b->size };
-    esp_err_t err = book_epub_info_ex(b->path, h.title, sizeof(h.title), h.author, sizeof(h.author), h.series, sizeof(h.series),
-                                      h.publisher, sizeof(h.publisher), &data, &len, COVER_SRC_MAX);
-    if (err == ESP_OK) {
-        if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
-        copy_utf8(b->author, sizeof(b->author), h.author);
-        copy_utf8(b->series, sizeof(b->series), h.series);
-        copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
+    if (b->epub && !b->meta_ready) {
+        esp_err_t err = book_epub_info_ex(b->path, h.title, sizeof(h.title), h.author, sizeof(h.author), h.series, sizeof(h.series),
+                                          h.publisher, sizeof(h.publisher), &data, &len, COVER_SRC_MAX);
+        if (err == ESP_OK) {
+            if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
+            copy_utf8(b->author, sizeof(b->author), h.author);
+            copy_utf8(b->series, sizeof(b->series), h.series);
+            copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
+        }
+    } else {
+        // 元数据已知（缓存里有，或这种格式没有元数据）：不用再解析书，只可能需要生成封面。
+        // Metadata already known (from the cache, or none for this format): no need to parse the book; only a generated cover may be due.
+        copy_utf8(h.title, sizeof(h.title), b->title);
+        copy_utf8(h.author, sizeof(h.author), b->author);
+        copy_utf8(h.series, sizeof(h.series), b->series);
+        copy_utf8(h.publisher, sizeof(h.publisher), b->publisher);
     }
     b->meta_ready = true;
     uint8_t* cover = NULL;
@@ -484,7 +509,15 @@ bool ajie_cover_prepare(int index) {
         }
         free(data);
     }
+    bool generated = false;
+    if (!cover && ajie_prefs_gen_cover()) {
+        // 书里没有封面图：按书名和作者生成一张方块风格的封面。 / No cover image in the book: generate a block-style one from the title and author.
+        cover = psram(COVER_BYTES);
+        if (cover && ajie_cover_generate(b->title, b->author, cover)) generated = true;
+        else { free(cover); cover = NULL; }
+    }
     h.has_cover = cover != NULL;
+    h.pad[0] = generated ? COVER_GENERATED : 0;
     s_state[index] = cover ? AJ_COVER_IMAGE : AJ_COVER_NONE;
     if (cover) ram_put(book_key(b), cover);
     if (sd_ready()) {
@@ -500,7 +533,7 @@ bool ajie_cover_prepare(int index) {
         }
     }
     free(cover);
-    ESP_LOGI(TAG, "cover %s: %s", h.has_cover ? "ok" : "none", b->title);
+    ESP_LOGI(TAG, "cover %s: %s", h.has_cover ? (generated ? "generated" : "ok") : "none", b->title);
     return true;
 }
 

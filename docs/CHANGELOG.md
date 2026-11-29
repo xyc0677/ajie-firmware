@@ -3,6 +3,32 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.0
+
+- 输入：屏幕拼音输入法（设备名称、用户名、待办、书架搜索和新建分类等可输中文）。
+  Input: an on-screen pinyin input method (Chinese in the device name, user names, to-dos, shelf search and new categories).
+- 传书：文件名过长或含非法字符时自动整理而不是拒绝；失败时给出具体原因；一次传 zip 压缩包会自动解开入库；补上 PDF、CBZ 的上传；可选传完按书名改名。
+  Transfer: over-long or illegal file names are tidied instead of rejected; failures show the real reason; a zip of books is unpacked on the device; PDF and CBZ uploads work; optional rename by title.
+- 电量：充满显示 100% 并画满图标，数字不再来回跳；关于页显示电压和估算剩余使用时间；低电量（20% / 10% / 5%）逐级省电、提示和保存后关机。
+  Battery: full shows 100% with a full icon, no more flicker between 99 and 100; the About page shows voltage and an estimated remaining time; low battery saves power in steps at 20% / 10% / 5%.
+- 笔记：划线、书摘、批注、书签和生词按书导出成 Markdown（可选推到 WebDAV 或 Webhook）；没有封面的书自动生成封面。
+  Notes: highlights, notes, bookmarks and vocabulary export to Markdown per book (optional WebDAV or webhook push); books without a cover get a generated one.
+- 书架与统计：分类可排序、批量改分类、按作者和系列分组；每本书的近 30 天阅读曲线；年度阅读报告与年度读书目标。
+  Shelf and stats: sortable categories, bulk move, grouping by author or series; a 30-day reading curve per book; an annual reading report and yearly goal.
+- 设备名称：界面上的“AJie”可以改成自己的名字；图片锁屏样式新增“叠加仅日期”。
+  Device name: the "AJie" on screen can be replaced with your own name; the picture-lock style gains a date-only overlay.
+- 稳定：下载时避开屏幕推送以减少显示欠载；关闭会引起欠载的内存诊断输出。
+  Stability: downloads wait out a panel push to avoid display underruns; the heap diagnostics that could cause one are off.
+
+## 2026-11-30 · ajie · AJie 0.13.1
+
+- 设备名称：界面上的“AJie”可以改成自己的设备名称（设置 → 常用 → 系统，或传书网页「设备 · 偏好」），设置名字卡、开机画面、关于页、屏保署名和网页标题都会跟着换；头像字母随名称自动生成。
+  Device name: the "AJie" shown on screen can be replaced with your own device name (Settings, or the web page's Device · Preferences); the profile card, boot screen, About page, screensaver captions and web page title follow it.
+- 屏保：图片锁屏样式新增“叠加仅日期”，不再显示休眠那一刻的时间。
+  Screensaver: the picture-lock style gains "date-only overlay" so the frozen time of the moment it slept is no longer shown.
+- 稳定：关闭会在屏幕推送期间引起显示驱动欠载的内存诊断输出；调试控制台回复改为等推送结束；新增真机冒烟测试。
+  Stability: the heap diagnostics that could underrun the display driver during a push are off by default; the debug console replies after the push; an on-device smoke test is added.
+
 ## 2026-11-29 · ajie · AJie 0.13.0
 
 - 格式：新增 MOBI / AZW / AZW3 / PRC（无 DRM）、FB2（含 .fb2.zip）、HTML、Markdown、RTF、DOCX 阅读；TXT 自动识别 UTF-16、Big5、Shift-JIS、EUC-JP。

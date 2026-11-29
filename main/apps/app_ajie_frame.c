@@ -677,11 +677,13 @@ bool ajie_frame_saver_draw(uint8_t* fb) {
     free(px);
     // 铺满：整屏只有图片，没有任何标签。叠加：只在底边贴一行小字日期时间，白底刚好包住这一行。
     // Fill: the picture alone, no tag. Overlay: one small date/time line flush with the bottom edge on a tight white strip.
-    if (ajie_prefs_frame_style() == 1) {
+    if (ajie_prefs_frame_style() >= 1) {
         int y, mo, dd, wd, hh, mi;
         if (aj_local_time(&y, &mo, &dd, &wd, &hh, &mi)) {
             char t[48];
-            snprintf(t, sizeof(t), "%d月%d日 周%s  %02d:%02d", mo, dd, aj_wday_names[wd], hh, mi);
+            // 样式 2 只写日期，不写时间（屏保是定格画面，时间会过时）。/ Style 2 shows the date only; the saver is a frozen frame so a time would go stale.
+            if (ajie_prefs_frame_style() == 2) snprintf(t, sizeof(t), "%d月%d日 周%s", mo, dd, aj_wday_names[wd]);
+            else snprintf(t, sizeof(t), "%d月%d日 周%s  %02d:%02d", mo, dd, aj_wday_names[wd], hh, mi);
             const int px = 28, w = aj_text_w(px, t, true) + 32;
             aj_fill(fb, (EpdRect){ 0, AJ_H - px - 22, w, px + 22 }, AJ_WHITE);
             aj_text_t(fb, 16, AJ_H - px - 14, px, t, true, AJ_T_INK, 15);

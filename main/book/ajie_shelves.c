@@ -42,6 +42,8 @@ static int s_ncat, s_ntag;
 static int s_filter = AJ_SHELF_ALL;
 static char s_last[AJ_SHELF_ID_MAX + 2];  // 文件里的筛选，下标在 refresh 后才确定 / Filter from the file, resolved after refresh
 static bool s_loaded;
+static char s_order[AJ_SHELF_MAX][AJ_SHELF_ID_MAX];  ///< 用户排好的分类顺序（id）/ Category order chosen by the user (ids)
+static int s_norder;
 static SemaphoreHandle_t s_lock;
 
 static void lock(void) {
@@ -140,6 +142,11 @@ static esp_err_t save(void) {
         put_json_str(f, c->name);
         fprintf(f, ",\"manual\":%s}", c->manual ? "true" : "false");
     }
+    fputs("],\"order\":[", f);
+    for (int i = 0; i < s_ncat; i++) {
+        if (i) fputc(',', f);
+        put_json_str(f, s_cats[i].id);
+    }
     fputs("],\"tags\":{", f);
     first = true;
     for (int i = 0; i < s_ntag; i++) {
@@ -205,6 +212,12 @@ static void load(void) {
         if (cJSON_IsString(name) && name_ok(name->valuestring)) snprintf(s_cats[i].name, AJ_SHELF_NAME_MAX, "%s", name->valuestring);
         s_cats[i].manual = cJSON_IsTrue(cJSON_GetObjectItem(it, "manual"));
     }
+    cJSON* order = cJSON_GetObjectItem(root, "order");
+    s_norder = 0;
+    if (cJSON_IsArray(order)) cJSON_ArrayForEach(it, order) {
+        if (!cJSON_IsString(it) || !id_ok(it->valuestring) || s_norder >= AJ_SHELF_MAX) continue;
+        snprintf(s_order[s_norder++], AJ_SHELF_ID_MAX, "%s", it->valuestring);
+    }
     cJSON* tags = cJSON_GetObjectItem(root, "tags");
     if (cJSON_IsObject(tags)) cJSON_ArrayForEach(it, tags) {
         if (!cJSON_IsString(it) || !it->string || strlen(it->string) >= BOOK_STORE_PATH_MAX) continue;
@@ -232,6 +245,45 @@ static int of_locked(const aj_book_t* b) {
     return folder_of(b->path, dir, sizeof(dir)) ? find_cat(dir) : -1;
 }
 
+/* ---- 顺序 / Order ---- */
+
+// 调用方持锁：把当前 s_cats 的顺序记成偏好顺序。/ Caller holds the lock: remember the current order as the preference.
+static void remember_order(void) {
+    s_norder = 0;
+    for (int i = 0; i < s_ncat && s_norder < AJ_SHELF_MAX; i++) snprintf(s_order[s_norder++], AJ_SHELF_ID_MAX, "%s", s_cats[i].id);
+}
+
+// 调用方持锁：按 perm（新位置 → 旧下标）重排分类，同步标签下标和当前筛选。
+// Caller holds the lock: reorder categories by perm (new position -> old index) and remap tags and the current filter.
+static void apply_perm(const int* perm) {
+    cat_t tmp[AJ_SHELF_MAX];
+    int inv[AJ_SHELF_MAX];
+    for (int i = 0; i < s_ncat; i++) { tmp[i] = s_cats[perm[i]]; inv[perm[i]] = i; }
+    memcpy(s_cats, tmp, sizeof(cat_t) * (size_t)s_ncat);
+    for (int t = 0; t < s_ntag; t++) if (s_tags[t].cat >= 0 && s_tags[t].cat < s_ncat) s_tags[t].cat = (int16_t)inv[s_tags[t].cat];
+    if (s_filter >= 0 && s_filter < s_ncat) s_filter = inv[s_filter];
+}
+
+// 调用方持锁：按偏好顺序稳定排序（没在顺序里的新分类放最后，保持原相对顺序）。
+// Caller holds the lock: stable-sort by the preferred order (categories not listed go last in their current order).
+static void sort_by_order(void) {
+    if (!s_norder || s_ncat < 2) return;
+    int key[AJ_SHELF_MAX], perm[AJ_SHELF_MAX];
+    bool changed = false;
+    for (int i = 0; i < s_ncat; i++) {
+        key[i] = 1000 + i;
+        for (int k = 0; k < s_norder; k++) if (!strcmp(s_order[k], s_cats[i].id)) { key[i] = k; break; }
+        perm[i] = i;
+    }
+    for (int i = 1; i < s_ncat; i++) {  // 插入排序，稳定 / insertion sort, stable
+        const int p = perm[i];
+        int j = i - 1;
+        while (j >= 0 && key[perm[j]] > key[p]) { perm[j + 1] = perm[j]; j--; changed = true; }
+        perm[j + 1] = p;
+    }
+    if (changed) apply_perm(perm);
+}
+
 /* ---- 公共接口 / Public API ---- */
 
 void ajie_shelves_refresh(void) {
@@ -248,6 +300,7 @@ void ajie_shelves_refresh(void) {
             if (c >= 0) s_cats[c].folder = true;
         }
     }
+    sort_by_order();
     for (int i = 0; i < n; i++) {
         const aj_book_t* b = ajie_library_at(i);
         int c = b ? of_locked(b) : -1;
@@ -390,6 +443,78 @@ bool ajie_shelves_match(const aj_book_t* b, int vf) {
     return vf == AJ_SHELF_NONE ? c < 0 : c == vf;
 }
 
+/* ---- 整理：排序、改名、删除、批量 / Organize: order, rename, delete, batch ---- */
+
+esp_err_t ajie_shelves_move(int vi, int dir) {
+    lock();
+    load();
+    if (!mem_ok()) { unlock(); return ESP_ERR_NO_MEM; }
+    const int ri = real_index(vi), rj = real_index(vi + (dir < 0 ? -1 : 1));
+    if (ri < 0 || rj < 0) { unlock(); return ESP_ERR_NOT_FOUND; }
+    int perm[AJ_SHELF_MAX];
+    for (int i = 0; i < s_ncat; i++) perm[i] = i;
+    perm[ri] = rj;
+    perm[rj] = ri;
+    apply_perm(perm);
+    remember_order();
+    esp_err_t err = save();
+    unlock();
+    return err;
+}
+
+esp_err_t ajie_shelves_rename(int vi, const char* name) {
+    if (!name || !name_ok(name)) return ESP_ERR_INVALID_ARG;
+    lock();
+    load();
+    const int i = mem_ok() ? real_index(vi) : -1;
+    if (i < 0) { unlock(); return ESP_ERR_NOT_FOUND; }
+    snprintf(s_cats[i].name, AJ_SHELF_NAME_MAX, "%s", name);
+    esp_err_t err = save();
+    unlock();
+    return err;
+}
+
+esp_err_t ajie_shelves_remove(int vi) {
+    lock();
+    load();
+    const int i = mem_ok() ? real_index(vi) : -1;
+    if (i < 0) { unlock(); return ESP_ERR_NOT_FOUND; }
+    if (s_cats[i].folder) { unlock(); return ESP_ERR_NOT_SUPPORTED; }  // 文件夹分类只能改名 / Folder categories can only be renamed
+    for (int t = 0; t < s_ntag; t++) {
+        if (s_tags[t].cat == i) { s_tags[t] = s_tags[--s_ntag]; t--; }
+    }
+    for (int t = 0; t < s_ntag; t++) if (s_tags[t].cat > i) s_tags[t].cat--;
+    if (s_filter == i) s_filter = AJ_SHELF_ALL;
+    else if (s_filter > i) s_filter--;
+    memmove(&s_cats[i], &s_cats[i + 1], sizeof(cat_t) * (size_t)(s_ncat - i - 1));
+    s_ncat--;
+    remember_order();
+    esp_err_t err = save();
+    unlock();
+    return err;
+}
+
+esp_err_t ajie_shelves_set_many(const int* lib_idx, int n, int vi) {
+    if (!lib_idx || n < 1) return ESP_ERR_INVALID_ARG;
+    lock();
+    load();
+    if (!mem_ok()) { unlock(); return ESP_ERR_NO_MEM; }
+    const int i = vi >= 0 ? real_index(vi) : -1;
+    if (vi >= 0 && i < 0) { unlock(); return ESP_ERR_NOT_FOUND; }
+    for (int k = 0; k < n; k++) {
+        const aj_book_t* b = ajie_library_at(lib_idx[k]);
+        if (!b) continue;
+        const int old = of_locked(b);
+        put_tag(b->path, i);
+        const int now = of_locked(b);
+        if (old >= 0) s_cats[old].books--;
+        if (now >= 0) s_cats[now].books++;
+    }
+    esp_err_t err = save();
+    unlock();
+    return err;
+}
+
 /* ---- 传书网页 / Transfer page ---- */
 
 char* ajie_shelves_json(void) {
@@ -451,6 +576,14 @@ esp_err_t ajie_shelves_set_json(const char* json) {
         if (!s_cats[i].folder) s_cats[i].manual = true;
         snprintf(s_cats[i].name, AJ_SHELF_NAME_MAX, "%s", cJSON_IsString(name) ? name->valuestring : "");
     }
+    // 网页里排好的顺序：列表里的先后就是新顺序。/ The order set on the web page: the list order is the new order.
+    s_norder = 0;
+    cJSON_ArrayForEach(it, cats) {
+        if (s_norder >= AJ_SHELF_MAX) break;
+        snprintf(s_order[s_norder++], AJ_SHELF_ID_MAX, "%s", cJSON_GetObjectItem(it, "id")->valuestring);
+    }
+    sort_by_order();
+    remember_order();
     esp_err_t err = save();
     unlock();
     cJSON_Delete(root);

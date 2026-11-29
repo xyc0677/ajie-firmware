@@ -67,6 +67,10 @@ int ajie_hl_find(uint16_t chapter, uint32_t lo, uint32_t hi);
 esp_err_t ajie_hl_add(const aj_hl_t* note, int* out_index);
 esp_err_t ajie_hl_set_note(int index, const char* note);
 esp_err_t ajie_hl_remove(int index);
+/// 读任意一本的书摘文件到调用方数组（不影响当前装载的那本）；返回条数，失败 -1。path/title 可空。
+/// Read any book's notes file into caller storage (the loaded book is untouched); the count, or -1; path/title may be NULL.
+int ajie_hl_read_file(const char* file, aj_hl_t* items, int max, char* path, size_t path_cap, char* title, size_t title_cap,
+                      uint32_t* size);
 /// 传书网页用：{"books":[每本的 JSON,…]}，malloc 分配，调用方 free；没有书摘也返回空数组。
 /// For the transfer page: {"books":[each book's JSON,...]}, malloc'd, the caller frees; an empty array when none.
 char* ajie_hl_export_json(void);

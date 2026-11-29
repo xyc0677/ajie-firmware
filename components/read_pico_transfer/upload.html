@@ -266,6 +266,10 @@ details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summar
 <div id="chartCard" class="card" hidden><div class="head"><b>最近 7 天</b><span id="weekSum"></span></div><div id="week" class="chart"></div></div>
 <div id="heatCard" class="card" hidden><div class="head"><b>最近 26 周</b><span class="legend">少<i class="lv l0"></i><i class="lv l1"></i><i class="lv l2"></i><i class="lv l3"></i><i class="lv l4"></i>多</span></div><div id="heat" class="chart"></div></div>
 <div class="row2"><button id="csv" type="button" class="btn ghost" disabled>导出 CSV</button><button id="poster" type="button" class="btn" disabled>生成海报</button></div>
+<div id="yearCard" class="card" hidden><div class="head"><b>年度阅读报告</b><span id="yearInfo"></span></div>
+<img id="yearImg" class="pimg" alt="年度阅读报告">
+<p class="dd" style="margin:10px 0 0">方块风格黑白报告图，和设备「阅读手帐 → 年度报告」同版式；在设备上点“保存报告图”则存成截屏（TF 卡 screenshots，可在「设备 · 截屏」里查看）。</p>
+<div class="row2"><label class="dd" style="display:flex;align-items:center;gap:8px;margin:0">年度目标<select id="yearGoal" class="field" style="width:auto"><option value="6">6 本</option><option value="12">12 本</option><option value="24">24 本</option><option value="36">36 本</option><option value="52">52 本</option></select></label><a id="yearDl" class="btn" download="ajie-year.png" href="#">保存报告图</a></div></div>
 <div id="posterCard" class="card" hidden><div class="head"><b>阅读票根</b><span class="opts"><button id="pPort" type="button" class="on">竖版</button><button id="pLand" type="button">横版</button></span></div>
 <img id="posterImg" class="pimg" alt="阅读票根海报">
 <p class="dd" style="margin:10px 0 0">iPhone / iPad 若“保存图片”无反应，请长按上方图片选择“存储到照片”。</p>
@@ -275,6 +279,7 @@ details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summar
 <section id="pane-notes" hidden>
 <p class="lead">在设备上划线或批注后，这里按书列出，可导出。</p>
 <div class="card"><div class="head"><b>书摘与批注</b><span id="notesState" role="status">正在读取…</span></div><p class="dd" style="margin:0">在设备上阅读时长按选词、点「划线」或「批注」，这里按书列出，可导出 Markdown 或 TXT。</p></div>
+<div class="card" id="notesFull" hidden><div class="head"><b>完整笔记（含书签、生词）</b><span id="notesFullState" role="status"></span></div><p class="dd" style="margin:0">设备按书生成的 Markdown，带 YAML 头，可直接放进 Obsidian。也可在设备上导出到卡的 .ajie/notes。</p><div class="acts"><button class="btn" id="notesAll" type="button">全部导出（合并 .md）</button><button class="btn ghost" id="notesCard" type="button">在设备上导出到卡</button></div><div id="notesFullList"></div></div>
 <div id="notesList"></div>
 </section>
 <section id="pane-plan" hidden>
@@ -519,6 +524,42 @@ details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summar
 <div id="toast" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id),enc=encodeURIComponent,TABS=['home','books','saver','fonts','stats','notes','plan','feeds','life','device','net','upd','tools','help'],SW=563,SH=1000;
+
+// 设备要求文件名 ≤120 字节（UTF-8）、不含 / \ : * ? " < > | 和 ".."：传之前自动整理，避免“文件名或请求无效”。
+// The device wants file names <=120 UTF-8 bytes without / \ : * ? " < > | or "..": tidy them before sending so uploads are not rejected.
+
+// 设备没有回 JSON 时（连接被提前关闭、出错页面等），按状态码给出具体原因，而不是笼统的“无法解析”。
+// When the device sends no JSON (connection closed early, an error page...), explain by status code instead of a vague "cannot parse".
+function explainStatus(st){
+  if(st===400)return '文件名或请求无效，请检查文件名和格式';
+  if(st===408)return '设备接收超时，请重试';
+  if(st===409)return '同名文件已存在';
+  if(st===413)return '文件超过单文件上限';
+  if(st===415)return '不支持的文件格式';
+  if(st===503)return '设备正忙（正在切换网络或处理别的任务），请稍后重试';
+  if(st===507)return '设备存储空间不足或写入失败';
+  if(st===0)return '连接中断，请检查网络后重试';
+  return '设备返回了异常响应（HTTP '+st+'）。文件可能已保存，请到“书架”查看，没有的话点“重试此文件”';
+}
+const NAME_MAX=110,NAME_ENC=new TextEncoder();
+function nameBytes(t){return NAME_ENC.encode(t).length;}
+function safeName(raw){
+  let name=String(raw||'');
+  let ext='';
+  const m=name.match(/(\.fb2\.zip|\.[A-Za-z0-9]{1,8})$/);
+  if(m){ext=m[1];name=name.slice(0,name.length-ext.length);}
+  name=name.replace(/[\\\/:*?"<>|]/g,'_').replace(/\.{2,}/g,'.').replace(/[\u0000-\u001f\u007f]/g,'').trim();
+  // 先去掉常见的站点标记，如 (z-library.sk, 1lib.sk)。/ Drop common site tags first.
+  if(nameBytes(name+ext)>NAME_MAX)name=name.replace(/\s*[（(][^()（）]*(?:z-?lib|1lib|library\.sk)[^()（）]*[)）]/gi,'').trim();
+  if(nameBytes(name+ext)>NAME_MAX){
+    const chars=Array.from(name);
+    while(chars.length>1&&nameBytes(chars.join('')+ext)>NAME_MAX)chars.pop();
+    name=chars.join('').replace(/[\s.]+$/,'');
+  }
+  name=name.replace(/^[\s.]+/,'');
+  if(!name)name='book';
+  return name+ext;
+}
 let policy,busy=false,cancelled=false,activeXHR=null,page=0,pages=0,backlog=[],savers=[],current='home',edit=null,editQueue=[],crop={x:.5,y:.5,z:1},pendingNames=new Set(),searchTimer;
 const size=n=>n>=1073741824?(n/1073741824).toFixed(1).replace(/\.0$/,'')+' GB':n>=1048576?(n/1048576).toFixed(n>=104857600?0:1).replace(/\.0$/,'')+' MB':Math.max(1,Math.ceil(n/1024))+' KB';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
@@ -573,7 +614,7 @@ async function renameBook(item,row){
     if(r.body.progress_cleanup_failed)notice(name+'：已改名，但'+(r.body.error||'阅读进度清理失败'),r.body.name||name);else if(r.status!==200)throw Error(r.body.error||'改名失败');
     page=0;await loadBooks();}catch(e){note(row,e.message);}finally{lock(false);}
 }
-function upload(file,overwrite,kind='book',bar){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXHR=xhr;let last=0;xhr.open('PUT',(kind==='font'?'/fonts':kind==='saver'?'/screensaver':'/upload')+'?name='+enc(file.name)+(overwrite?'&overwrite=1':''));xhr.upload.onprogress=e=>{const now=Date.now();if(now-last<250&&e.loaded!==e.total)return;last=now;const total=e.total||file.size;$('progress').max=total;$('progress').value=e.loaded;if(bar){bar.max=total;bar.value=e.loaded;}$('progressText').textContent=file.name+' · '+size(e.loaded)+' / '+size(total)+(e.loaded===total?' · 等待设备保存…':'');};xhr.onload=()=>{activeXHR=null;try{resolve({status:xhr.status,body:JSON.parse(xhr.responseText)});}catch(e){reject(Error('设备响应无法解析，请检查是否已保存'));}};xhr.onerror=()=>{activeXHR=null;reject(Error('网络中断，请检查连接后重试'));};xhr.onabort=()=>{activeXHR=null;reject(Error('已取消；若设备已完成提交，请检查保存结果'));};xhr.send(file);});}
+function upload(file,overwrite,kind='book',bar){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXHR=xhr;let last=0;xhr.open('PUT',(kind==='font'?'/fonts':kind==='saver'?'/screensaver':'/upload')+'?name='+enc(safeName(file.name))+(overwrite?'&overwrite=1':''));xhr.upload.onprogress=e=>{const now=Date.now();if(now-last<250&&e.loaded!==e.total)return;last=now;const total=e.total||file.size;$('progress').max=total;$('progress').value=e.loaded;if(bar){bar.max=total;bar.value=e.loaded;}$('progressText').textContent=file.name+' · '+size(e.loaded)+' / '+size(total)+(e.loaded===total?' · 等待设备保存…':'');};xhr.onload=()=>{activeXHR=null;try{resolve({status:xhr.status,body:JSON.parse(xhr.responseText)});}catch(e){resolve({status:xhr.status,body:{error:explainStatus(xhr.status)}});}};xhr.onerror=()=>{activeXHR=null;reject(Error(file.size>20*1024*1024?'连接中断：大文件传输中途断开。请保持手机屏幕常亮、靠近路由器后点“重试此文件”':'连接中断：请检查手机和设备是否在同一个 Wi-Fi，再点“重试此文件”'));};xhr.onabort=()=>{activeXHR=null;reject(Error('已取消；若设备已完成提交，请检查保存结果'));};xhr.send(file);});}
 async function run(items){
   if(busy){backlog.push(...items);return;}
   cancelled=false;lock(true);$('bar').hidden=false;
@@ -589,14 +630,15 @@ async function run(items){
       await info();if(cancelled||it.skip)throw Error('已取消');
       if(font&&!policy.fonts_enabled)throw Error('字体需要 TF 卡，请挂载后重新进入传书');
       if(saver&&!policy.screensaver_enabled)throw Error('屏保图片需要 TF 卡');
-      if(!(font?/\.ttf$/i:saver?/\.(jpe?g|png)$/i:/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':saver?'屏保仅支持 JPG / PNG':'图书支持 TXT / EPUB / MOBI / AZW3 / FB2 / HTML / MD / RTF / DOCX');
+      if(!(font?/\.ttf$/i:saver?/\.(jpe?g|png)$/i:/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx|pdf|cbz|zip)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':saver?'屏保仅支持 JPG / PNG':'图书支持 TXT / EPUB / MOBI / AZW3 / FB2 / HTML / MD / RTF / DOCX / PDF / CBZ，也可传 ZIP 压缩包（里面是多本书）');
       if(!file.size)throw Error('文件为空');
       const limit=font?policy.font_limit:saver?policy.screensaver_limit:policy.file_limit;
       if(limit&&file.size>limit)throw Error('超过单文件上限');
       if(file.size>policy.free_bytes)throw Error('剩余空间不足（替换也须暂存完整新文件）');
       let overwrite=false;
-      if(!saver){
-        const existing=await request((font?'/fonts':'/books')+'?name='+enc(file.name));
+      const isBookZip=!font&&!saver&&/\.zip$/i.test(file.name)&&!/\.fb2\.zip$/i.test(file.name);
+      if(!saver&&!isBookZip){
+        const existing=await request((font?'/fonts':'/books')+'?name='+enc(safeName(file.name)));
         if(existing.status===200){
           overwrite=confirm('同名'+what+'已存在：\n\n'+file.name+'\n\n确定：'+(font?'替换字体':'替换并清除旧阅读进度')+'\n取消：跳过此文件');
           if(!overwrite){row.textContent=file.name+'：已跳过';continue;}
@@ -612,7 +654,7 @@ async function run(items){
       }
       if(r.body.progress_cleanup_failed){row.className='qi bad';row.textContent=file.name+'：'+r.body.error+(r.body.warning?' · '+r.body.warning:'');cleanupButton(row,r.body.name||file.name);}
       else if(r.status!==200)throw Error(r.body.error||'上传失败');
-      else{row.className='qi ok';row.textContent=file.name+'：已保存'+(font?'；停止传书后在设备“字体”页选用':'')+(r.body.warning?' · '+r.body.warning:'');}
+      else{row.className='qi ok';const savedAs=r.body.name&&r.body.name!==file.name?'，已保存为“'+r.body.name+'”'+(r.body.retitled?'（按书名改名）':r.body.tidied?'（文件名已自动整理）':''):'';row.textContent=file.name+'：'+(isBookZip?(r.body.report||'已导入'):'已保存'+savedAs)+(font?'；停止传书后在设备“字体”页选用':'')+(r.body.warning?' · '+r.body.warning:'');if(!font&&!saver){const go=el('button','mini','去书架看看');go.type='button';go.onclick=()=>tab('books');row.append(go);}}
     }catch(e){row.className='qi bad';row.textContent=file.name+'：'+e.message;button(row,'重试此文件',retry);}
   }
   $('progressText').textContent=cancelled?'队列已取消，请检查已完成项目。':'上传队列已结束，请查看每个文件的结果。';
@@ -800,7 +842,30 @@ async function loadNotes(){
   if(r.status!==200)throw Error(r.status===404?'此设备不提供书摘':(r.body&&r.body.error)||'读取失败');
   notesBooks=(Array.isArray(r.body.books)?r.body.books:[]).filter(b=>b&&Array.isArray(b.items)&&b.items.length);
   renderNotes();
+  loadNotesFull().catch(()=>{$('notesFull').hidden=true;});
 }
+// 设备生成的完整 Markdown（含书签、生词）；老固件没有这个接口就隐藏这一块。
+// Device-made full Markdown (bookmarks and vocabulary too); hidden when older firmware has no such endpoint.
+let notesFull=[];
+const mdSave=(name,text)=>{try{const url=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'})),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}catch(e){toast('浏览器无法下载文件',true);}};
+const mdName=n=>(String(n||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,80)||'notes')+'.md';
+async function loadNotesFull(){
+  const r=await request('/ajie?k=notes_md');
+  if(r.status!==200||!r.body||!Array.isArray(r.body.books))throw Error('no');
+  notesFull=r.body.books.filter(b=>b&&b.md);
+  const box=$('notesFull'),list=$('notesFullList');list.replaceChildren();
+  box.hidden=!notesFull.length;
+  $('notesFullState').textContent=notesFull.length+' 本'+(r.body.truncated?'（仅前一部分）':'');
+  for(const b of notesFull){
+    const row=el('div','head');row.append(el('b',null,String(b.title||b.name)),el('span',null,'划线 '+(b.hl|0)+' · 书签 '+(b.bm|0)+' · 生词 '+(b.words|0)));
+    const dl=el('button','btn ghost','下载 .md');dl.type='button';dl.onclick=()=>mdSave(mdName(b.title||b.name),b.md);row.append(dl);list.append(row);
+  }
+}
+$('notesAll').onclick=()=>{if(!notesFull.length)return;mdSave('AJie-全部笔记.md',notesFull.map(b=>b.md).join('\n\n'));};
+$('notesCard').onclick=async()=>{
+  try{const r=await jsonPost('/settings',{notes_export:true,notes_push:false});if(r.status!==200)throw Error((r.body&&r.body.error)||'导出失败');toast('设备开始导出，完成后在卡的 .ajie/notes');}
+  catch(e){toast(e.message,true);}
+};
 const notesTitle=b=>String(b.title||'')||String(b.path||'').split('/').pop().replace(/\.[^.]+$/,'')||'未命名';
 const notesDate=t=>{if(!t)return '';const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 function notesText(b,md){
@@ -850,7 +915,7 @@ async function loadStats(){
   const r=await request('/stats');
   if(r.status===404){$('statsOff').hidden=false;$('statsOn').hidden=true;return;}
   if(r.status!==200)throw Error(r.body.error||'无法读取阅读统计');
-  stats=r.body;renderStats(stats);
+  stats=r.body;renderStats(stats);loadYear();
 }
 function renderStats(s,today=new Date()){
   const tiles=[['今天',dur(s.today)],['本周',dur(s.week)],['本月',dur(s.month)],['累计',dur(s.total)],['连续阅读',(s.streak|0)+' 天'],['最长连续',(s.best|0)+' 天'],['翻页',(s.pages|0)+' 页'],['读完',(s.finished|0)+' 本']];
@@ -893,6 +958,52 @@ $('csv').onclick=()=>{
   if(!stats)return;const days=dayList(stats);if(!days.length)return;
   try{const url=URL.createObjectURL(new Blob([statsCSV(days)],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download='ajie-reading-'+ymd(new Date())+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
   catch(e){toast('浏览器无法导出文件',true);}
+};
+/* ---- 年度阅读报告 / Year report ---- */
+// /ajie?k=year 给出一年的数据；浏览器里按设备报告页的版式（684×1216，放大到 1080×1920）画方块风格黑白报告图，可预览和下载。
+// 年度目标 POST /ajie?k=year_goal {goal}。/ /ajie?k=year gives the year's data; the browser draws the same blocks-style black-and-white report as the device page (684x1216, scaled to 1080x1920) for preview and download. The goal is POSTed to /ajie?k=year_goal {goal}.
+let yearData=null;
+async function loadYear(){
+  const c=$('yearCard');
+  try{const r=await request('/ajie?k=year');if(r.status!==200||!r.body||!r.body.dated){c.hidden=true;return;}yearData=r.body;c.hidden=false;drawYear();}
+  catch(e){c.hidden=true;}
+}
+function yearDur(m){m=Math.max(0,Math.round(+m||0));return m<60?[String(m),'分钟']:[(m/60).toFixed(1),'小时'];}
+function drawYear(){
+  const d=yearData;if(!d)return;
+  const c=el('canvas'),k=1080/684,g=c.getContext('2d');c.width=1080;c.height=1920;g.scale(k,k);
+  const T=(s,x,y,px,b,al,col)=>{g.font=(b?'700 ':'400 ')+px+'px '+SANS;g.textAlign=al||'left';g.textBaseline='top';g.fillStyle=col||'#000';g.fillText(s,x,y);};
+  const R=(x,y,w,h)=>g.fillRect(x,y,w,h);
+  g.fillStyle='#fff';R(0,0,684,1216);
+  g.fillStyle='#000';R(36,60,612,1096);g.fillStyle='#fff';R(41,65,602,1086);
+  const x=64,w=556;let y=88;
+  g.fillStyle='#000';R(x,y,w,68);T(d.year+' 年 · 阅读报告',x+24,y+14,38,1,'left','#fff');y+=86;
+  const goal=d.goal||12,pct=Math.min(100,Math.round(d.finished*100/goal));
+  T(String(d.finished),x,y-6,108,1);g.font='700 108px '+SANS;const nx=x+g.measureText(String(d.finished)).width+14;
+  T('本读完',nx,y+52,30,1);T('年度目标 '+goal+' 本',x+w,y+12,20,0,'right');T(d.finished>=goal?'目标达成':'完成 '+pct+'%',x+w,y+54,20,1,'right');
+  y+=112;g.fillStyle='#000';R(x,y,w,32);g.fillStyle='#fff';R(x+4,y+4,w-8,24);g.fillStyle='#000';R(x+8,y+8,Math.round((w-16)*pct/100),16);y+=52;
+  const bw=(w-28)/3,bh=114,boxes=[['总时长',...yearDur(d.total_min)],['读书天数',String(d.read_days),'天'],['最长连续',String(d.best_streak),'天']];
+  boxes.forEach((b,i)=>{const bx=x+i*(bw+14);g.fillStyle='#000';R(bx+5,y+5,bw,bh);g.fillStyle='#fff';R(bx,y,bw,bh);g.strokeStyle='#000';g.lineWidth=3;g.strokeRect(bx+1.5,y+1.5,bw-3,bh-3);
+    T(b[0],bx+18,y+16,18,1);T(b[1],bx+18,y+52,44,1);g.font='700 44px '+SANS;T(b[2],bx+18+g.measureText(b[1]).width+8,y+72,18,0);});
+  y+=bh+20;
+  const mo=d.month||[],peak=Math.max(0,...mo),pm=mo.indexOf(peak);
+  T('每月阅读（分钟）',x,y,22,1);if(peak>0)T((pm+1)+' 月最多 · '+peak+' 分钟',x+w,y+4,18,0,'right');
+  const top=y+64,ch=222-64-40,base=top+ch,cw=w/12;g.fillStyle='#000';
+  for(let m=0;m<12;m++){const v=mo[m]||0,hh=peak?(v?Math.max(6,Math.round(v*ch/peak)):0):0,bx=x+m*cw+5;
+    if(hh)R(bx,base-hh,cw-10,hh);else R(bx,base-3,cw-10,3);T(String(m+1),bx+(cw-10)/2,base+12,18,m===pm&&peak>0,'center');}
+  R(x,base,w,3);y+=222+16;R(x,y,w,4);y+=22;
+  const row=(kk,v,sub)=>{T(kk,x,y,18,1);T(v||'—',x+150,y-6,28,1);if(sub)T(sub,x+150,y+34,18,0);y+=sub?78:58;};
+  row('最爱作者',d.fav_author,d.fav_author?'读了 '+d.fav_author_min+' 分钟':'');
+  row('最爱分类',d.fav_cat,d.fav_cat?'读了 '+d.fav_cat_min+' 分钟':'');
+  const ld=d.longest_day?(+d.longest_day.slice(5,7))+'月'+(+d.longest_day.slice(8,10))+'日':'';
+  row('最长一次',d.longest_min>0?d.longest_min+' 分钟 · '+ld:'',d.longest_title||'');
+  T('AJie · 小纸',x+w,1156-28-18,18,1,'right');
+  const url=c.toDataURL('image/png');$('yearImg').src=url;$('yearDl').href=url;$('yearDl').download='ajie-year-'+d.year+'.png';
+  $('yearInfo').textContent=d.year+' 年';$('yearGoal').value=String(goal);if($('yearGoal').value!==String(goal))$('yearGoal').value='12';
+}
+$('yearGoal').onchange=async()=>{
+  try{const r=await jsonPost('/ajie?k=year_goal',{goal:+$('yearGoal').value});if(r.status!==200)throw Error((r.body&&r.body.error)||'设备未接受');toast('已保存');await loadYear();}
+  catch(e){toast(e.message,true);}
 };
 /* ---- 阅读票根海报 / Reading ticket poster ---- */
 // 浏览器内用 canvas 画黑白票根（墨水屏也清楚），只用系统字体；未对时则不画日期相关部分。
@@ -1476,8 +1587,13 @@ window.onTab=function(name){syncNav(name);pushRecent(name);if(name==='home')load
 window.goView=v=>{tab(v);window.scrollTo(0,0);};
 /* ---- 仪表盘与新手任务 / Dashboard and tasks ---- */
 function numCard(v,t){const d=el('div','num');d.append(el('b','',v),el('span','',t));return d;}
+function applyName(n){
+  // 设备名称：页面标题和顶部大标题跟着设备上设置的名字走。/ The device name sets the page title and the heading.
+  if(!n)return;document.title=n+' 传书';const h=document.querySelector('header.top h1');if(h)h.textContent=n+' 传书';
+}
 async function loadDash(){
   let d=null;try{d=await jget('dash');}catch(e){}
+  if(d&&d.name)applyName(d.name);
   const box=$('dash');box.replaceChildren();
   if(!d){box.append(el('p','dd','设备暂时没有返回概览，稍后再试。'));return;}
   const g=el('div','dash');
@@ -1539,7 +1655,7 @@ $('mdel').onclick=async()=>{if(busy||!picked.size)return;const names=[...picked]
 /* ---- 选择文件夹 / Folder upload ---- */
 if(!('webkitdirectory' in document.createElement('input')))$('sendDir').hidden=true;
 $('sendDir').onclick=()=>$('dirFiles').click();
-$('dirFiles').onchange=()=>{const fs=[...$('dirFiles').files].filter(f=>/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx|tsv)$/i.test(f.name));$('dirFiles').value='';if(!fs.length)return toast('文件夹里没有可读的图书文件',true);queueFiles(fs,'book','results');};
+$('dirFiles').onchange=()=>{const fs=[...$('dirFiles').files].filter(f=>/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx|pdf|cbz|tsv)$/i.test(f.name));$('dirFiles').value='';if(!fs.length)return toast('文件夹里没有可读的图书文件',true);queueFiles(fs,'book','results');};
 /* ---- 在线更新 / Online update ---- */
 let updTimer;
 async function loadUpd(){

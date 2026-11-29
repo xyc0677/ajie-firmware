@@ -264,3 +264,42 @@ void ajie_bookmark_snippet(const char* text, size_t len, size_t off, char* out, 
     while (n && out[n - 1] == ' ') --n;
     out[n] = 0;
 }
+
+// 读任意一本书的书签文件（不动当前装载的那本），笔记导出用。书文件大小变了也照读（只给导出看，不再用偏移）。
+// Read any book's bookmark file without touching the loaded one, for the notes export. A changed book size is read
+// anyway (the export only lists them; the offsets are no longer used).
+int ajie_bookmarks_read_for(const char* path, aj_bookmark_t* out, int max) {
+    if (!path || !out || max <= 0) return 0;
+    char name[64];
+    file_name(path, name, sizeof(name), "bm");
+    FILE* f = fopen(name, "rb");
+    if (!f) return 0;
+    uint16_t count = 0;
+    uint32_t size = 0;
+    char* stored = heap_caps_malloc(BM_PATH_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int n = 0;
+    if (stored && read_header(f, &count, &size, stored, BM_PATH_MAX) && !strcmp(stored, path)) {
+        if (count > max) count = (uint16_t)max;
+        n = (int)fread(out, sizeof(aj_bookmark_t), count, f);
+        if (n < 0) n = 0;
+    }
+    free(stored);
+    fclose(f);
+    return n;
+}
+
+// 书签目录里某个 .bm 文件对应的书路径（读文件头），笔记导出找“只有书签的书”用。
+// The book path a .bm file in the bookmark folder belongs to (reads the header); the notes export uses it to find
+// books that have bookmarks only.
+bool ajie_bookmarks_file_path(const char* file_name, char* path, size_t cap) {
+    if (!file_name || !path || !cap) return false;
+    char name[96];
+    snprintf(name, sizeof(name), "%s/%s", AJ_BM_DIR, file_name);
+    FILE* f = fopen(name, "rb");
+    if (!f) return false;
+    uint16_t count = 0;
+    uint32_t size = 0;
+    const bool ok = read_header(f, &count, &size, path, cap) && count > 0;
+    fclose(f);
+    return ok;
+}

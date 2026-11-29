@@ -80,7 +80,8 @@ typedef struct {
     uint16_t goal_days;
     uint16_t best_goal_streak;
     uint8_t goal_min;
-    uint8_t pad[3];
+    uint8_t year_goal;             ///< 年度读书目标（本数），0 = 默认 12 / Year goal in books, 0 = default 12
+    uint8_t pad[2];
 } ext_t;
 
 typedef struct {
@@ -173,9 +174,10 @@ static void ext_defaults(void) {
 // 第一版数据没有 "x"：从环里补出达标天数、最长目标连续，开始的书至少等于读完的书。
 // Version-1 data has no "x": derive goal days and the best goal streak from the ring; started books are at least the finished ones.
 static void migrate_ext(void) {
-    uint8_t keep_goal = s_x.goal_min;
+    uint8_t keep_goal = s_x.goal_min, keep_year = s_x.year_goal;
     ext_defaults();
     if (keep_goal) s_x.goal_min = keep_goal;
+    s_x.year_goal = keep_year;
     s_x.books_started = s_b.finished_n;
     if (s_b.last_day >= 0) {
         const int g = goal_min();
@@ -399,6 +401,74 @@ bool ajie_stats_set_goal_min(int m) {
 }
 
 void ajie_stats_cycle_goal(void) { ajie_stats_set_goal_min(goal_min() >= 60 ? 15 : goal_min() + 15); }
+
+/* ---- 年度读书目标与逐书曲线 / Year goal and per-book curve ---- */
+
+int ajie_stats_year_goal(void) {
+    const int g = s_x.year_goal;
+    return g >= 1 && g <= 99 ? g : 12;
+}
+
+bool ajie_stats_set_year_goal(int n) {
+    if (n < 1 || n > 99) return false;
+    if (s_x.year_goal == n) return true;
+    s_x.year_goal = (uint8_t)n;
+    s_stat_dirty = true;
+    ajie_stats_flush();
+    return true;
+}
+
+// 6 → 12 → 24 → 36 → 52 → 6 循环。/ Cycle 6, 12, 24, 36, 52.
+void ajie_stats_cycle_year_goal(void) {
+    static const int k[] = { 6, 12, 24, 36, 52 };
+    const int cur = ajie_stats_year_goal();
+    int next = k[0];
+    for (unsigned i = 0; i < sizeof(k) / sizeof(k[0]); i++) if (k[i] > cur) { next = k[i]; break; }
+    ajie_stats_set_year_goal(next);
+}
+
+typedef struct { uint32_t hash; int32_t from; int days; uint32_t sec[64]; } curve_t;
+
+static void curve_cb(const aj_session_t* e, void* user) {
+    curve_t* c = user;
+    if (e->hash != c->hash) return;
+    const int i = (int)(e->day - c->from);
+    if (i >= 0 && i < c->days) c->sec[i] += e->sec;
+}
+
+int ajie_stats_book_days(uint32_t hash, int days, uint16_t* out) {
+    if (!out || days < 1 || days > 64) return -1;
+    const int32_t t = today();
+    if (t < 0) return -1;
+    curve_t* c = heap_caps_calloc(1, sizeof(curve_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!c) return -1;
+    c->hash = hash;
+    c->days = days;
+    c->from = t - days + 1;
+    ajie_stats_sessions_scan(c->from, t, curve_cb, c);
+    int total = 0;
+    for (int i = 0; i < days; i++) {
+        const uint32_t m = (c->sec[i] + 30) / 60;
+        out[i] = (uint16_t)(m > 0xFFFF ? 0xFFFF : m);
+        total += (int)out[i];
+    }
+    free(c);
+    return total;
+}
+
+int ajie_stats_year_finished(int year) {
+    if (today() < 0) return -1;
+    ajie_stats_books_load();
+    int n = 0;
+    for (int i = 0; i < s_bk_n; i++) {
+        const aj_book_stat_t* b = &s_bk[i];
+        if (!b->finished || b->last_day < 0) continue;
+        int y;
+        ajie_stats_civil(b->last_day, &y, NULL, NULL, NULL);
+        if (y == year) n++;
+    }
+    return n;
+}
 
 /* ---- TF 卡文件 / Card files ---- */
 
@@ -682,12 +752,13 @@ void ajie_stats_set_focus_day(int32_t d) { s_focus_day = d; }
 int32_t ajie_stats_focus_day(void) { return s_focus_day; }
 
 void ajie_stats_reset(void) {
-    uint8_t keep_goal = s_x.goal_min;
+    uint8_t keep_goal = s_x.goal_min, keep_year = s_x.year_goal;
     memset(&s_b, 0, sizeof(s_b));
     s_b.version = 1;
     s_b.last_day = -1;
     ext_defaults();
     s_x.goal_min = keep_goal ? keep_goal : 30;
+    s_x.year_goal = keep_year;
     memset(&s_ses, 0, sizeof(s_ses));
     s_last_page_ms = -1;
     s_bk_n = 0;

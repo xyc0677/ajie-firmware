@@ -14,11 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_prefs.h"
 #include "ajie_common.h"
 #include "ajie_guard.h"
 #include "ajie_life.h"
 #include "ajie_lock_pages.h"
 #include "ajie_shelves.h"
+#include "ajie_textinput.h"
 #include "ajie_ui.h"
 #include "ajie_user.h"
 #include "app.h"
@@ -135,7 +137,7 @@ static app_redraw_t users_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) 
                 ctx->request_app = app_home_page();
                 return APP_REDRAW_NONE;
             }
-            case A_RENAME: ajie_namekb_for(s_sel); ctx->request_app = &app_ajie_namekb; return APP_REDRAW_NONE;
+            case A_RENAME: ajie_namekb_open(ctx, s_sel); return APP_REDRAW_NONE;
             case A_KID: ajie_kid_page_for(s_sel); ajie_parent_gate(ctx, &app_ajie_kid); return APP_REDRAW_NONE;
             case A_DELETE:
                 if (!s_del_confirm) { s_del_confirm = true; return APP_REDRAW_PAGE; }
@@ -150,8 +152,7 @@ static app_redraw_t users_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) 
         s_del_confirm = false;
         if (!ajie_user_get(i)) {
             if (!ajie_user_ext_ready()) { snprintf(s_toast, sizeof(s_toast), "旧分区表没有 nvs_ext，请先 USB 刷机"); return APP_REDRAW_PAGE; }
-            ajie_namekb_for(-1);
-            ctx->request_app = &app_ajie_namekb;
+            ajie_namekb_open(ctx, -1);
             return APP_REDRAW_NONE;
         }
         s_sel = s_sel == i ? -1 : i;
@@ -177,10 +178,36 @@ const app_desc_t app_ajie_users = {
     .on_gesture = users_gesture,
 };
 
-/* ---- 英文名键盘 / English name keyboard ---- */
+/* ---- 改名 / 新建用户 / 设备名称：共用的文字输入页（中英拼音）/ Rename, new user and device name via the shared input page ---- */
+
+static int s_ti_id;
+static void ti_done(const char* text, bool ok) {
+    if (!ok || !text) return;
+    if (s_ti_id == -2) {  // 设备名称；留空 = 恢复默认 / device name; empty restores the default
+        ajie_prefs_set_device_name(text);
+        ajie_toast_set(text[0] ? "已改设备名称" : "已恢复默认名称");
+        return;
+    }
+    if (!text[0]) return;
+    if (s_ti_id < 0) {
+        const int id = ajie_user_create(text);
+        ajie_toast_set(id >= 0 ? "已新建用户，选中后可切换" : "新建失败");
+    } else ajie_toast_set(ajie_user_rename(s_ti_id, text) ? "已改名" : "改名失败");
+}
+
+void ajie_namekb_open(app_ctx_t* ctx, int id) {
+    s_ti_id = id;
+    const aj_user_t* u = id >= 0 ? ajie_user_get(id) : NULL;
+    const char* cur = u ? u->name : (id == -2 ? ajie_prefs_device_name() : "");
+    if (id == -2) ajie_textinput_open(ctx, "设备名称", "留空恢复默认名称", cur, 16, 0, true, ti_done);
+    else ajie_textinput_open(ctx, id < 0 ? "新建用户" : "改名", "用户名最多 9 个汉字", cur, 16, AJ_USER_NAME_MAX - 1, false, ti_done);
+}
+
+/* ---- 旧的英文名键盘（已不再入口，保留给 ajie_guard 的页面表）/ The old English name keyboard (no longer reachable; kept for ajie_guard's page table) ---- */
 
 #define KB_NAME_MAX 16
 #define KB_Y 470
+#define NAMEKB_DEVICE (-2)  // 键盘的用途：改设备名称（-1 新建用户，>=0 改用户名）/ Keyboard purpose: edit the device name (-1 new user, >=0 rename a user)
 static int s_kb_id;
 static char s_kb[AJ_USER_NAME_MAX];
 static bool s_caps = true;
@@ -194,10 +221,11 @@ void ajie_namekb_for(int id) {
     s_kb[0] = 0;
     const aj_user_t* u = id >= 0 ? ajie_user_get(id) : NULL;
     // 原名是纯英文就带进来接着改。/ Keep an ASCII name for editing.
-    if (u) {
+    const char* cur = u ? u->name : (id == NAMEKB_DEVICE ? ajie_prefs_device_name() : NULL);
+    if (cur) {
         bool ascii = true;
-        for (const char* p = u->name; *p; p++) if ((unsigned char)*p >= 0x80) ascii = false;
-        if (ascii) snprintf(s_kb, sizeof(s_kb), "%s", u->name);
+        for (const char* p = cur; *p; p++) if ((unsigned char)*p >= 0x80) ascii = false;
+        if (ascii) snprintf(s_kb, sizeof(s_kb), "%s", cur);
     }
     s_caps = s_kb[0] == 0;
 }
@@ -227,9 +255,11 @@ static void kb_render(app_ctx_t* ctx, uint8_t* fb) {
     (void)ctx;
     ui_clear_page(fb);
     aj_status_bar(fb, true);
-    aj_header(fb, s_kb_id < 0 ? "新建用户" : "改名", true, NULL);
+    aj_header(fb, s_kb_id == NAMEKB_DEVICE ? "设备名称" : s_kb_id < 0 ? "新建用户" : "改名", true, NULL);
     kb_field(fb);
-    aj_text_t(fb, AJ_MARGIN, AJ_BODY_TOP + 190, AJ_PX_SMALL, "中文名请在传书网页「设备 · 用户」里改", false, AJ_T_INK, 15);
+    aj_text_t(fb, AJ_MARGIN, AJ_BODY_TOP + 190, AJ_PX_SMALL,
+              s_kb_id == NAMEKB_DEVICE ? "中文名称请在传书网页「设备 · 偏好」里改，留空恢复默认" : "中文名请在传书网页「设备 · 用户」里改",
+              false, AJ_T_INK, 15);
     kb_labels();
     // 10×4 细框方键（窄键用粗投影会挤）。/ 10x4 thin-frame square keys (shadows crowd narrow keys).
     const int gap = 8, kw = (AJ_W - 2 * AJ_MARGIN + 16 - 9 * gap) / 10, kh = 96;
@@ -253,6 +283,12 @@ static app_redraw_t kb_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
     if (a == 0) { if (n) s_kb[n - 1] = 0; }
     else if (a == 1) {
         while (n && s_kb[n - 1] == ' ') s_kb[--n] = 0;
+        if (s_kb_id == NAMEKB_DEVICE) {  // 留空 = 恢复默认名称 / empty restores the default name
+            ajie_prefs_set_device_name(s_kb);
+            ajie_toast_set(n ? "已改设备名称" : "已恢复默认名称");
+            ctx->request_return = true;
+            return APP_REDRAW_NONE;
+        }
         if (!n) return APP_REDRAW_NONE;
         if (s_kb_id < 0) {
             const int id = ajie_user_create(s_kb);

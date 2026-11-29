@@ -5,6 +5,7 @@
  * AJie 联网小工具。见 ajie_net.h。/ AJie network helper. See ajie_net.h.
  */
 #include "ajie_net.h"
+#include "display.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -120,6 +121,12 @@ esp_err_t ajie_https_stream(const char* url, ajie_dl_sink_t sink, void* sink_use
         uint64_t done = 0;
         if (cb && !cb(0, (uint64_t)total, user)) err = ESP_ERR_INVALID_STATE;
         while (err == ESP_OK) {
+            // 屏幕正在推送时先歇一下：TLS 解密和 SD 写入会和 epdiy 的行缓冲抢内存带宽，日志里出现过“行缓冲欠载”。
+            // TCP 窗口会挡住发送方，所以最多等 1.5 s，不会丢数据。
+            // Pause while the panel is being pushed: TLS decryption and SD writes compete with epdiy's line buffer for memory
+            // bandwidth ("line buffer underrun" appeared in the log). The TCP window holds the sender back, so waiting at
+            // most 1.5 s loses nothing.
+            for (int w = 0; w < 300 && display_push_busy(); w++) vTaskDelay(pdMS_TO_TICKS(5));
             int r = esp_http_client_read(c, (char*)buf, DL_CHUNK);
             if (r < 0) { err = ESP_FAIL; break; }
             if (r == 0) {

@@ -39,6 +39,7 @@
 #include "ajie_nvs_rescue.h"
 #include "ajie_prefs.h"
 #include "ajie_ui.h"
+#include "display.h"
 #include "ajie_update.h"
 #include "book_progress.h"
 #include "cJSON.h"
@@ -95,6 +96,8 @@ static TaskHandle_t s_main_task;     ///< ajie_rel_boot 所在的主任务 / the
 static volatile bool s_guard_req;    ///< 别的任务请求的护栏检查 / a guard check requested by another task
 static int s_bat_pct = -1;
 static bool s_warn20, s_warn10, s_low;
+static bool s_lean, s_reading;
+static uint32_t s_rate[2];  // 放电斜率 permille/h ×10：[0] 待机 standby, [1] 读书 reading / discharge slope
 static int s_crit_hits;
 static bool s_notice;
 static char s_notice_title[48], s_notice_body[160];
@@ -297,6 +300,8 @@ void ajie_rel_boot(void) {
         n = sizeof(s_crash_file);
         if (nvs_get_str(h, "crash_f", s_crash_file, &n) != ESP_OK) s_crash_file[0] = 0;
         nvs_get_u8(h, "lowbat", &lowbat);
+        nvs_get_u32(h, "bat_sb", &s_rate[0]);
+        nvs_get_u32(h, "bat_rd", &s_rate[1]);
         nvs_close(h);
     }
     s_lowbat_saver = lowbat != 0;
@@ -352,7 +357,7 @@ bool ajie_rel_lowbat_saver(void) { return s_lowbat_saver; }
 void ajie_rel_set_lowbat_saver(bool on) {
     if (s_lowbat_saver == on) return;
     s_lowbat_saver = on;
-    if (!on) s_low = false;
+    if (!on) { s_low = false; if (s_lean) { s_lean = false; display_set_lean(false); } }
     nvs_put_u8("lowbat", on ? 1 : 0);
 }
 
@@ -382,6 +387,58 @@ static void notice(const char* title, const char* body) {
     s_notice = true;
 }
 
+/* ---- 剩余时间估算 / Time-left estimate ----
+ * 记一个锚点（时间、读数、读书还是待机），放电 ≥10 分钟且掉了 ≥0.4% 就算出一次斜率（permille/小时 ×10），
+ * 读书和待机各一个滑动平均；充电、读数回升、换模式都重新记锚点。斜率存 NVS（至多每 20 分钟一次），重启后仍可用。
+ * One anchor (time, reading, reading-or-standby); after >=10 min of discharge and >=0.4% dropped one slope
+ * (permille per hour x10) is computed and folded into a moving average per mode; charging, a rising reading or a mode
+ * change re-anchors. Slopes are kept in NVS (at most once per 20 min) so they survive reboots. */
+static int64_t s_est_t0, s_est_saved_ms;
+static int s_est_soc0;
+static bool s_est_mode0, s_rate_dirty;
+
+static void nvs_put_u32_pair(const char* k0, uint32_t v0, const char* k1, uint32_t v1) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u32(h, k0, v0);
+    nvs_set_u32(h, k1, v1);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void est_update(int64_t now, int soc_pm, bool chg, bool reading) {
+    if (chg || soc_pm <= 0) { s_est_t0 = 0; return; }
+    if (!s_est_t0 || reading != s_est_mode0) { s_est_t0 = now; s_est_soc0 = soc_pm; s_est_mode0 = reading; return; }
+    const int drop = s_est_soc0 - soc_pm;
+    const int64_t dt = now - s_est_t0;
+    if (drop < 0) { s_est_t0 = now; s_est_soc0 = soc_pm; return; }
+    if (dt >= 10 * 60000 && drop >= 4) {
+        const uint32_t r = (uint32_t)((int64_t)drop * 10 * 3600000 / dt);
+        if (r >= 5 && r <= 40000) {
+            s_rate[reading] = s_rate[reading] ? (s_rate[reading] * 3 + r) / 4 : r;
+            s_rate_dirty = true;
+        }
+        s_est_t0 = now; s_est_soc0 = soc_pm;
+    } else if (dt > 3 * 3600000) { s_est_t0 = now; s_est_soc0 = soc_pm; }
+    if (s_rate_dirty && now - s_est_saved_ms >= 20 * 60000) {
+        s_rate_dirty = false;
+        s_est_saved_ms = now;
+        nvs_put_u32_pair("bat_sb", s_rate[0], "bat_rd", s_rate[1]);
+    }
+}
+
+void ajie_rel_set_reading(bool reading) { s_reading = reading; }
+bool ajie_rel_lean(void) { return s_lean; }
+
+int ajie_rel_est_minutes(bool reading) {
+    if (!read_pico_pmu_ready()) return -1;
+    const pmu_snapshot_t* snap = read_pico_pmu_get();
+    const uint32_t r = s_rate[reading ? 1 : 0];
+    if (!snap || !snap->status_ok || !snap->soc_permille || !r) return -1;
+    const int64_t m = (int64_t)snap->soc_permille * 10 * 60 / r;
+    return m > 99999 ? 99999 : (int)m;
+}
+
 static aj_rel_action_t battery_tick(int64_t now, bool pmu_free) {
     if (!pmu_free || !read_pico_pmu_ready() || now < 8000) return AJ_REL_NONE;
     const int64_t every = s_bat_pct >= 0 && s_bat_pct <= 5 ? 20000 : 60000;
@@ -392,8 +449,18 @@ static aj_rel_action_t battery_tick(int64_t now, bool pmu_free) {
     const int pct = aj_battery_percent(&chg);
     const pmu_snapshot_t* snap = read_pico_pmu_get();
     if (pct < 0 || !snap || !snap->battery_mv) return AJ_REL_NONE;
-    chg = chg || snap->charge_state == PMU_CHARGE_FULL_INFERRED;
+    chg = chg || snap->charge_state == PMU_CHARGE_FULL_INFERRED || aj_battery_full();
     s_bat_pct = pct;
+    est_update(now, snap->soc_permille, chg, s_reading);
+    // 精简档：≤20% 进入，>23% 或充电退出（带迟滞）。/ Lean tier: in at <=20%, out above 23% or on charge (hysteresis).
+    {
+        const bool want = !chg && s_lowbat_saver && (s_lean ? pct <= 23 : pct <= 20);
+        if (want != s_lean) {
+            s_lean = want;
+            display_set_lean(want);
+            ESP_LOGI(TAG, "battery %d%%: lean tier %s", pct, want ? "on" : "off");
+        }
+    }
     if (chg) {
         // 插上电：省电解除，下次放电重新提示。/ On power: saving ends and warnings re-arm for the next discharge.
         if (s_low) ESP_LOGI(TAG, "charging: low-battery saving off");
@@ -402,8 +469,8 @@ static aj_rel_action_t battery_tick(int64_t now, bool pmu_free) {
         if (pct > 25) s_warn20 = s_warn10 = false;
         return AJ_REL_NONE;
     }
-    if (pct <= 3) {
-        // 连续两次读数都 ≤3% 才关机，避免一次误读。/ Two readings in a row at ≤3% before powering off.
+    if (pct <= 5) {
+        // 连续两次读数都 ≤5% 才关机（主循环会先保存进度），避免一次误读。/ Two readings in a row at <=5% before powering off (the loop saves progress first).
         if (++s_crit_hits >= 2) { s_crit_hits = 0; ESP_LOGW(TAG, "battery %d%%: power off", pct); return AJ_REL_SHUTDOWN; }
     } else s_crit_hits = 0;
     if (s_lowbat_saver && pct <= 10 && !s_low) {

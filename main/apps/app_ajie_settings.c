@@ -17,9 +17,12 @@
 #include <string.h>
 
 #include "ajie_common.h"
+#include "ajie_lock_pages.h"
 #include "ajie_achievements.h"
 #include "ajie_alarm.h"
 #include "ajie_guard.h"
+#include "ajie_library.h"
+#include "ajie_notes_export.h"
 #include "ajie_prefs.h"
 #include "ajie_reliability.h"
 #include "ajie_update.h"
@@ -53,6 +56,7 @@ typedef enum {
     I_WIFI, I_TRANSFER, I_TIME, I_WEREAD, I_LOGOUT, I_NETDIAG,
     I_STATS, I_GOAL, I_ACHPOP, I_STATS_RESET,
     I_STORAGE, I_COVERS,
+    I_GENCOV, I_NOTESX, I_NDAV,  // 生成封面、导出阅读笔记、笔记推送 WebDAV / generated covers, export reading notes, push notes to WebDAV
     I_ABOUT, I_SELFTEST, I_RESET, I_UPDATE, I_DIAG,
     I_SYSX,  // AJie 系统功能（磁贴、常亮、截屏、USB/Calibre、同步）/ AJie system extras
     // AJie 用户、密码与主题 / AJie users, passcodes and theme
@@ -66,7 +70,7 @@ typedef enum {
     I_OV_BG, I_OV_POS, I_OV_PICK,  // AJie 透明图片屏保：背景、位置、换图 / AJie transparent-picture saver: background, position, pick
     I_ADV, I_LEAN,  // AJie 高级设置入口、精简模式 / AJie advanced-settings entry, lean mode
     I_NVS, I_NVSCLEAN,  // AJie 设备存储空间（NVS）与一键清理 / AJie device storage (NVS) and one-tap clean
-    I_LANG, I_UISIZE, I_ONBOARD,  // AJie 语言、界面大小、新手引导 / AJie language, UI size, first-run guide
+    I_DEVNAME, I_LANG, I_UISIZE, I_ONBOARD,  // AJie 语言、界面大小、新手引导 / AJie language, UI size, first-run guide
     I_COUNT,
 } item_id_t;
 
@@ -92,9 +96,10 @@ static const group_t k_groups[] = {
       { { I_WIFI, AJ_ICON_WIFI, "Wi-Fi", K_LINK }, { I_TRANSFER, AJ_ICON_TRANSFER, "传书", K_LINK },
         { I_TZ, AJ_ICON_CLOCK, "时区", K_VALUE } }, 3 },
     { "系统", "用户、更新与更多选项", 0,
-      { { I_LANG, AJ_ICON_INFO, "语言 / Language", K_VALUE }, { I_UISIZE, AJ_ICON_TEXTSIZE, "界面大小", K_VALUE },
+      { { I_DEVNAME, AJ_ICON_INFO, "设备名称", K_VALUE }, { I_LANG, AJ_ICON_INFO, "语言 / Language", K_VALUE },
+        { I_UISIZE, AJ_ICON_TEXTSIZE, "界面大小", K_VALUE },
         { I_USERS, AJ_ICON_USER, "用户", K_LINK }, { I_UPDATE, AJ_ICON_REFRESH, "固件更新", K_LINK },
-        { I_ADV, AJ_ICON_APPS, "高级设置", K_LINK } }, 5 },
+        { I_ADV, AJ_ICON_APPS, "高级设置", K_LINK } }, 6 },
     /* ---- 高级 / Advanced ---- */
     { "精简", "只留阅读相关的应用", 1, { { I_LEAN, AJ_ICON_LIBRARY, "精简模式", K_SWITCH } }, 1 },
     { "首页与外观", "首页卡片与文字清晰度", 1,
@@ -102,7 +107,8 @@ static const group_t k_groups[] = {
         { I_HOMECARDS, AJ_ICON_WIDGETS, "首页卡片组", K_VALUE }, { I_TXTCLR, AJ_ICON_FONT, "文字清晰度", K_VALUE } }, 4 },
     { "图片", "封面与插图的显示效果", 1,
       { { I_IMG_DITHER, AJ_ICON_SCREENSAVER, "图片抖动", K_VALUE }, { I_IMG_GAMMA, AJ_ICON_SCREENSAVER, "灰阶曲线", K_VALUE },
-        { I_IMG_LEVELS, AJ_ICON_SCREENSAVER, "图片自动色阶", K_SWITCH }, { I_GRAYCAL, AJ_ICON_SCREENSAVER, "灰阶条校准", K_LINK } }, 4 },
+        { I_IMG_LEVELS, AJ_ICON_SCREENSAVER, "图片自动色阶", K_SWITCH }, { I_GRAYCAL, AJ_ICON_SCREENSAVER, "灰阶条校准", K_LINK },
+        { I_GENCOV, AJ_ICON_LIBRARY, "生成封面", K_SWITCH } }, 5 },
     { "主题", "图标、装饰与屏保素材", 1,
       { { I_TH_ICON, AJ_ICON_APPS, "图标风格", K_VALUE }, { I_TH_DECO, AJ_ICON_WIDGETS, "装饰密度", K_VALUE },
         { I_TH_CLOCK, AJ_ICON_CLOCK, "首页时钟", K_VALUE }, { I_TH_POEM, AJ_ICON_WEREAD, "开机诗句", K_VALUE },
@@ -132,7 +138,8 @@ static const group_t k_groups[] = {
         { I_ACHPOP, AJ_ICON_CHECK, "成就弹窗", K_SWITCH }, { I_STATS_RESET, AJ_ICON_TRASH, "清空统计", K_ACTION } }, 4 },
     { "存储", "存储卡与设备存储空间", 1,
       { { I_STORAGE, AJ_ICON_STORAGE, "存储卡", K_LINK }, { I_COVERS, AJ_ICON_TRASH, "清理封面缓存", K_ACTION },
-        { I_NVS, AJ_ICON_STORAGE, "设备存储空间", K_ACTION }, { I_NVSCLEAN, AJ_ICON_TRASH, "清理存储空间", K_ACTION } }, 4 },
+        { I_NVS, AJ_ICON_STORAGE, "设备存储空间", K_ACTION }, { I_NVSCLEAN, AJ_ICON_TRASH, "清理存储空间", K_ACTION },
+        { I_NOTESX, AJ_ICON_LIBRARY, "导出阅读笔记", K_ACTION }, { I_NDAV, AJ_ICON_WIFI, "笔记同步到 WebDAV", K_SWITCH } }, 6 },
     { "维护", "刷新、自检与恢复", 1,
       { { I_REFRESH, AJ_ICON_REFRESH, "整屏刷新", K_ACTION }, { I_ONBOARD, AJ_ICON_CHECK, "新手引导", K_LINK }, { I_ABOUT, AJ_ICON_INFO, "关于本机", K_LINK },
         { I_SELFTEST, AJ_ICON_CHECK, "设备自检", K_LINK }, { I_DIAG, AJ_ICON_CHECK, "诊断与恢复", K_LINK },
@@ -223,6 +230,8 @@ static bool switch_on(item_id_t id) {
         case I_SMART: return ajie_prefs_smart_refresh();
         case I_SETTLE: return ajie_prefs_idle_settle();
         case I_IMG_LEVELS: return ajie_prefs_img_levels();
+        case I_GENCOV: return ajie_prefs_gen_cover();
+        case I_NDAV: return ajie_prefs_notes_dav();
         case I_PICKUP: return app_settings_pickup_wake();
         case I_TIME: return ajie_prefs_auto_time();
         case I_LOWBAT: return ajie_rel_lowbat_saver();
@@ -287,6 +296,7 @@ static void value_of(item_id_t id, char* v, size_t n) {
             snprintf(v, n, aj_tr("%d 张"), c);
             break;
         }
+        case I_DEVNAME: snprintf(v, n, "%s", ajie_prefs_device_name()); break;
         case I_LANG: snprintf(v, n, "%s", ajie_i18n_lang_name(ajie_i18n_lang())); break;
         case I_UISIZE: snprintf(v, n, "%s", ajie_i18n_ui_large() ? "大" : "标准"); break;
         case I_SAVER: snprintf(v, n, "%s", ajie_saver_name(ajie_prefs_saver())); break;
@@ -295,7 +305,7 @@ static void value_of(item_id_t id, char* v, size_t n) {
             snprintf(v, n, "%s", m[ajie_prefs_frame_mode() % 3]);
             break;
         }
-        case I_FR_STYLE: snprintf(v, n, "%s", ajie_prefs_frame_style() ? "叠加时钟日期" : "铺满屏幕"); break;
+        case I_FR_STYLE: snprintf(v, n, "%s", ajie_prefs_frame_style() == 1 ? "叠加日期和时间" : ajie_prefs_frame_style() == 2 ? "叠加仅日期" : "铺满屏幕"); break;
         case I_IMG_DITHER: snprintf(v, n, "%s", k_dither_names[ajie_prefs_img_dither() % 3]); break;
         case I_IMG_GAMMA: snprintf(v, n, "%s", k_gamma_names[ajie_prefs_img_gamma() % 5]); break;
         case I_OV_BG: snprintf(v, n, "%s", ajie_prefs_overlay_bg() ? "纯白底" : "休眠前那一页"); break;
@@ -386,8 +396,13 @@ static void draw_profile(uint8_t* fb) {
     EpdRect c = { AJ_MARGIN, AJ_BODY_TOP, AJ_W - 2 * AJ_MARGIN, PROFILE_H };
     aj_round_fill(fb, c, AJ_RADIUS + 6, AJ_INK);
     aj_round_fill(fb, (EpdRect){ c.x + 28, c.y + 30, 90, 90 }, 24, 0x30);
-    aj_text_center_t(fb, c.x + 73, c.y + 48, 40, "AJ", true, 15, 3);
-    aj_text_t(fb, c.x + 144, c.y + 32, AJ_PX_H2, "AJie", true, 15, 0);
+    char ini[16];
+    ajie_prefs_device_initials(ini, sizeof(ini));
+    const int ipx = aj_fit_px(ini, 40, 24, 76, true);
+    aj_text_center_t(fb, c.x + 73, c.y + 48 + (40 - ipx) / 2, ipx, ini, true, 15, 3);
+    const char* brand = ajie_prefs_device_name();
+    const int bpx = aj_fit_px(brand, AJ_PX_H2, 28, c.width - 144 - 28, true);
+    aj_text_t(fb, c.x + 144, c.y + 32 + (AJ_PX_H2 - bpx) / 2, bpx, brand, true, 15, 0);
     bool chg = false;
     int pct = aj_battery_percent(&chg);
     char line[96], sd[32] = "未插卡";
@@ -533,7 +548,7 @@ static int opt_count(item_id_t id) {
         case I_TH_DECO: return 3;
         case I_TH_PACK: return 1 + ajie_guard_pack_count();
         case I_FR_MODE: return 3;
-        case I_FR_STYLE: return 2;
+        case I_FR_STYLE: return 3;
         case I_IMG_DITHER: return 3;
         case I_IMG_GAMMA: return 5;
         case I_OV_BG: case I_OV_PICK: return 2;
@@ -572,7 +587,7 @@ static void opt_label(item_id_t id, int i, char* out, size_t n) {
             snprintf(out, n, "%s", m[i % 3]);
             break;
         }
-        case I_FR_STYLE: snprintf(out, n, "%s", i ? "叠加时钟日期" : "铺满屏幕"); break;
+        case I_FR_STYLE: snprintf(out, n, "%s", i == 1 ? "叠加日期和时间" : i == 2 ? "叠加仅日期" : "铺满屏幕"); break;
         case I_IMG_DITHER: snprintf(out, n, "%s", k_dither_names[i % 3]); break;
         case I_IMG_GAMMA: snprintf(out, n, "%s", k_gamma_names[i % 5]); break;
         case I_OV_BG: snprintf(out, n, "%s", i ? "纯白底（一张透明贴纸）" : "休眠前那一页（叠在书页上）"); break;
@@ -861,6 +876,7 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
             break;
         }
         case I_HOMEW: ajie_prefs_cycle_home_widget(); break;
+        case I_DEVNAME: ajie_namekb_open(ctx, -2); return APP_REDRAW_NONE;
         case I_LANG:
             ajie_i18n_set_lang(ajie_i18n_lang() == AJ_LANG_EN ? AJ_LANG_ZH : AJ_LANG_EN);
             return APP_REDRAW_FULL;  // 整页文字都变，整页重画 / every label changes, repaint the page
@@ -879,6 +895,19 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
         case I_KEYTURN: ajie_prefs_set_key_turn(!ajie_prefs_key_turn()); break;
         case I_PWRTURN: ajie_prefs_set_pwr_turn(!ajie_prefs_pwr_turn()); break;
         case I_IMG_LEVELS: ajie_prefs_set_img_levels(!ajie_prefs_img_levels()); break;
+        case I_GENCOV: ajie_prefs_set_gen_cover(!ajie_prefs_gen_cover()); ajie_library_invalidate(); break;
+        case I_NDAV: ajie_prefs_set_notes_dav(!ajie_prefs_notes_dav()); break;
+        case I_NOTESX: {
+            // 后台导出（含按设置的 WebDAV/Webhook 推送）；上一次的结果这次点开时显示。
+            // Background export (with the configured WebDAV/webhook push); the previous result shows on the next tap.
+            aj_notes_result_t r;
+            char m[64];
+            const int st = ajie_notes_job_state(&r, m, sizeof(m));
+            if (st == 1) { snprintf(s_toast, sizeof(s_toast), "%s", aj_tr("正在导出笔记…")); break; }
+            if (!ajie_notes_job_start(ajie_prefs_notes_dav() || ajie_prefs_notes_hook()[0])) { snprintf(s_toast, sizeof(s_toast), "%s", aj_tr("导出失败，稍后再试")); break; }
+            snprintf(s_toast, sizeof(s_toast), "%s", aj_tr("已开始导出笔记，完成后在卡上 .ajie/notes"));
+            break;
+        }
         case I_DEGHOST: ajie_prefs_set_deghost(ajie_prefs_deghost() ? 0 : 1); display_set_deghost(ajie_prefs_deghost()); break;
         case I_NIGHT:
             // 极性翻了，整屏每个像素都变：只刷一行会留下半屏旧极性，必须整屏 GC16 一次到位。

@@ -39,6 +39,7 @@ This lists the keys the firmware writes to NVS, their namespaces, defaults and v
 | `oanim2` | u8 | 0 | 开书动画 / open animation |
 | `kturn` | u8 | 1 | 阅读时按键翻页 / keys turn pages |
 | `pwrturn` | u8 | 1 | 电源键翻页 / power key turns pages |
+| `imezh` | u8 | 0 | 屏幕键盘上次用拼音（中文）模式 / on-screen keyboard was last in pinyin (Chinese) mode |
 | `atime` | u8 | 1 | 联网自动对时 / auto time sync |
 | `tz` / `tzauto` | u8 / u8 | 480 分钟（+48 偏移、按刻钟存）/ 1 | 时区、跟随天气城市 / time zone, follow the weather city |
 | `frmode` `frstyle` `fridx` | u8 u8 u16 | 0 0 0 | 图片锁屏：换图方式、样式、下标 / picture lock |
@@ -51,6 +52,7 @@ This lists the keys the firmware writes to NVS, their namespaces, defaults and v
 | `night` | u8 | 0 | 夜间模式（全局反色）/ night mode |
 | `lean` | u8 | 0 | 精简模式 / lean mode |
 | `shelfdir` | blob | 空 empty | 指定的书架目录 / custom shelf folder |
+| `devname` | blob | `AJie` | 设备名称（≤16 个字符，UTF-8 按字符计）：设置名字卡、开机画面、关于页、屏保署名等品牌位置；留空恢复默认 / device name (at most 16 characters, UTF-8 counted by character) shown in the brand spots; empty restores the default |
 | `shview` | u8 | 0 | 书架视图 / shelf view |
 | `tmode` | u8 | 见源码 see source | 传书页模式 / transfer page mode |
 | `tbootp` | blob | 空 empty | 开机诗句（自定义）/ custom boot poem |
@@ -163,6 +165,8 @@ Collected from the code (namespace, key, type, file); see each file for defaults
 | `crash_s` | str | `ajie_reliability.c` |
 | `crash_t` | u32 | `ajie_reliability.c` |
 | `lowbat` | u8 | `ajie_reliability.c` |
+| `bat_sb` | u32 | `ajie_reliability.c`（待机放电斜率，permille/小时 ×10，用于“估算还能用” / standby discharge slope） |
+| `bat_rd` | u32 | `ajie_reliability.c`（读书放电斜率 / reading discharge slope） |
 
 ### `ajsec`
 

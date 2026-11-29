@@ -351,6 +351,8 @@ int aj_rx_flash_every(void) {
     // 极速的 8 帧 DU 欠驱动，残影攒得快：最多 4 页闪一次（“从不”照旧）。/ The 8-frame fast DU under-drives and ghosting
     // builds up quickly: flash at least every 4 pages ("never" stays never).
     if (s_refresh == AJ_RX_RF_FAST && n > 4) n = 4;
+    // ≤20%（精简档）整屏刷新间隔 ×2（至少 8 页）；≤10%（省电）沿用 ×3。/ Lean tier (<=20%): the full-refresh interval doubles (at least 8 pages); at <=10% the 3x rule below applies.
+    if (n > 0 && ajie_rel_lean() && !ajie_rel_low_power()) return n * 2 < 8 ? 8 : n * 2;
     if (n <= 0 || !ajie_rel_low_power()) return n;
     return n * 3 < 10 ? 10 : n * 3;
 }

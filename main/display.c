@@ -553,13 +553,20 @@ static EpdRect phys_to_logical_rect(int px0, int py0, int px1, int py1, int marg
     return r;
 }
 
+// 低电量省电（电量 ≤20% 且没在充电）：不做“借机整屏 GL16 整理”和静置整理，这两项每次要多驱动一整屏约 0.4 s。
+// Low-battery lean mode (<=20% and not charging): skip the opportunistic whole-screen GL16 settle and the idle settle,
+// each of which drives the whole panel for about 0.4 s.
+static volatile bool s_lean;
+void display_set_lean(bool on) { s_lean = on; }
+bool display_lean(void) { return s_lean; }
+
 enum EpdDrawError update_display_page_smart(EpdiyHighlevelState* hl, bool allow_du) {
     chg_scan_t sc;
     change_scan(hl, &sc);
     const int frac = sc.words ? (int)((sc.changed * 1000 + sc.words - 1) / sc.words) : 0;
     if (sc.changed == 0) {
-        if (s_ghost_milli < 300) {
-            ESP_LOGI(TAG, "smart present: skip, no change (ghost %d, %dC)", s_ghost_milli, s_temp_c);
+        if (s_ghost_milli < 300 || s_lean) {
+            ESP_LOGI(TAG, "smart present: skip, no change (ghost %d, %dC%s)", s_ghost_milli, s_temp_c, s_lean ? ", lean" : "");
             return EPD_DRAW_SUCCESS;
         }
         // 没变化但残影账不低：借这次整屏 GL16 把它整理一下。/ No change but the ledger is not low: settle it with one whole-screen GL16.
@@ -609,7 +616,7 @@ enum EpdDrawError update_display_page_smart(EpdiyHighlevelState* hl, bool allow_
  * every pixel toward its target, pulling back dark-state drift and light-gray residue without GC16's black-white
  * flash. Not in night mode (GL16 on a black ground shimmers). The ghost ledger is halved afterwards. */
 enum EpdDrawError display_settle(EpdiyHighlevelState* hl) {
-    if (s_invert) return EPD_DRAW_SUCCESS;
+    if (s_invert || s_lean) return EPD_DRAW_SUCCESS;
     const int64_t t0 = esp_timer_get_time();
     const int saved = s_deghost;
     const int before = s_ghost_milli;

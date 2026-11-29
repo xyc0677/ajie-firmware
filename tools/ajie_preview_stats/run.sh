@@ -14,9 +14,9 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializer
     tools/ajie_preview_stats/preview.c main/ui/ajie_ui.c main/apps/ajie_common.c \
     main/ui/ajie_widgets.c main/ajie_prefs.c main/ajie_focus.c main/ui/ajie_widgets_extra.c main/ajie_lunar.c main/ajie_countdown.c \
     managed_components/espressif__cjson/cJSON/cJSON.c main/ajie_weather.c \
-    main/apps/app_ajie_stats.c main/apps/app_ajie_stats_ui.c main/apps/app_ajie_stats_book.c main/apps/app_ajie_heatmap.c \
+    main/apps/app_ajie_stats.c main/apps/app_ajie_stats_ui.c main/apps/app_ajie_stats_book.c main/apps/app_ajie_year.c main/ajie_year.c main/apps/app_ajie_heatmap.c \
     main/apps/app_ajie_day.c main/apps/app_ajie_stats_more.c main/apps/app_ajie_profile.c main/apps/app_ajie_achievements.c \
-    tools/ajie_preview_stats/poems_blob.c \
+    tools/ajie_preview_stats/poems_blob.c main/ajie_i18n.c \
     -o "$OUT/preview" -lm
 "$OUT/preview" main/assets/builtin.ttf "$OUT" 2>&1 | sort | uniq -c | sort -rn | head -40
 PY=${PYTHON:-python3}

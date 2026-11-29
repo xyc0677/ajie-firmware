@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include "transfer_font.h"
+#include "transfer_name.h"
 
 /* ---- 请求与存储 / Requests and storage ---- */
 static int hex_value(unsigned char c) {
@@ -44,7 +45,7 @@ static bool name_ext_ok(const char *ext, int kind) {
     // AJie：文本阅读器能打开的格式（与 main/book/book_formats.c 一致）。.fb2.zip 的扩展名是 .zip，由文件名后缀另判。
     // AJie: formats the text reader opens (kept in step with main/book/book_formats.c); .fb2.zip arrives as .zip and is judged by its name suffix.
     static const char *const k_ext[] = {".txt", ".epub", ".mobi", ".azw", ".azw3", ".prc", ".fb2", ".html", ".htm", ".xhtml",
-                                        ".md", ".markdown", ".rtf", ".docx"};
+                                        ".md", ".markdown", ".rtf", ".docx", ".pdf", ".cbz"};
     for (size_t i = 0; i < sizeof(k_ext) / sizeof(k_ext[0]); i++) if (!strcasecmp(ext, k_ext[i])) return true;
     return false;
 }
@@ -91,6 +92,28 @@ static bool decode_name_kind(const char *encoded, char *out, size_t cap, int kin
             (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return false;
     }
     return true;
+}
+
+
+// AJie：只做百分号解码（不校验长度和字符），之后交给 transfer_name_sanitize 整理；坏转义、超长或含 NUL 返回 false。
+// AJie: percent-decode only (no length or character checks); transfer_name_sanitize tidies the result. False on a bad escape,
+// overflow or an embedded NUL.
+static bool percent_decode_raw(const char *encoded, char *out, size_t cap) {
+    size_t n = 0;
+    while (*encoded) {
+        unsigned char c = (unsigned char)*encoded++;
+        if (c == '%') {
+            if (!encoded[0] || !encoded[1]) return false;
+            int a = hex_value((unsigned char)encoded[0]), b = hex_value((unsigned char)encoded[1]);
+            if (a < 0 || b < 0) return false;
+            c = (unsigned char)((a << 4) | b); encoded += 2;
+            if (!c) return false;
+        }
+        if (n + 1 >= cap) return false;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    return n > 0;
 }
 
 static bool decode_name_type(const char *encoded, char *out, size_t cap, bool font) {
@@ -831,18 +854,36 @@ void read_pico_transfer_service_poll(void) {
     }
 }
 
+// AJie：早早拒绝的请求，先把不大的请求体读掉再回包；否则浏览器还在发送时连接被关，只看到“连接中断”，读不到 JSON 原因。
+// 超过 1 MiB 的不读（太慢），靠网页上传前的容量/大小预检避免。
+// AJie: for a request rejected early, drain a modest body before replying; otherwise the connection closes while the browser
+// is still sending and it only sees a network error instead of the JSON reason. Bodies over 1 MiB are not drained (too slow);
+// the page pre-checks size and free space before uploading to avoid that case.
+static void drain_request_body(httpd_req_t *req) {
+    if (req->content_len == 0 || req->content_len > (1U << 20)) return;
+    char scratch[512];
+    size_t guard = 0;
+    for (;;) {
+        int got = httpd_req_recv(req, scratch, sizeof(scratch));
+        if (got <= 0) break;
+        if (++guard > 4096) break;
+    }
+}
+
 static esp_err_t respond_error(httpd_req_t *req, int code) {
     ESP_LOGW("transfer", "request failed status=%d", code);
-    const char *status = code == 422 ? "422 Unprocessable Content" : code == 413 ? "413 Content Too Large" : code == 507 ? "507 Insufficient Storage" :
+    if (code == 400 || code == 409 || code == 413 || code == 415 || code == 507) drain_request_body(req);
+    const char *status = code == 415 ? "415 Unsupported Media Type" : code == 422 ? "422 Unprocessable Content" : code == 413 ? "413 Content Too Large" : code == 507 ? "507 Insufficient Storage" :
                          code == 408 ? "408 Request Timeout" : code == 409 ? "409 Conflict" :
                          code == 404 ? "404 Not Found" : code == 500 ? "500 Internal Server Error" : "400 Bad Request";
-    const char *body = code == 422 ? "{\"error\":\"字体校验失败，需要完整的 TrueType TTF（不支持 OTF/CFF、TTC 或 WOFF）\"}" :
-                       code == 413 ? "{\"error\":\"文件超过单文件上限\"}" :
-                       code == 507 ? "{\"error\":\"存储空间不足或写入失败\"}" :
-                       code == 408 ? "{\"error\":\"连接中断或接收超时，请重试\"}" :
-                       code == 409 ? "{\"error\":\"同名文件已存在，请明确选择替换或跳过\",\"conflict\":true}" :
+    const char *body = code == 415 ? "{\"error\":\"不支持的文件格式：图书支持 TXT / EPUB / MOBI / AZW3 / FB2 / HTML / MD / RTF / DOCX / PDF / CBZ，也可传 ZIP 压缩包\",\"code\":\"format\"}" :
+                       code == 422 ? "{\"error\":\"字体校验失败，需要完整的 TrueType TTF（不支持 OTF/CFF、TTC 或 WOFF）\"}" :
+                       code == 413 ? "{\"error\":\"文件超过单文件上限\",\"code\":\"size\"}" :
+                       code == 507 ? "{\"error\":\"存储空间不足或写入失败\",\"code\":\"space\"}" :
+                       code == 408 ? "{\"error\":\"连接中断或接收超时，请重试\",\"code\":\"timeout\"}" :
+                       code == 409 ? "{\"error\":\"同名文件已存在，请明确选择替换或跳过\",\"conflict\":true,\"code\":\"conflict\"}" :
                        code == 404 ? "{\"error\":\"文件不存在\"}" :
-                       code == 500 ? "{\"error\":\"操作失败，请重试\"}" : "{\"error\":\"文件名或请求无效：图书仅 TXT/EPUB，字体仅 TTF，屏保仅 JPG/PNG\"}";
+                       code == 500 ? "{\"error\":\"操作失败，请重试\"}" : "{\"error\":\"文件名或请求无效，请检查文件名和格式（字体仅 TTF，屏保仅 JPG/PNG）\",\"code\":\"name\"}";
     set_error(code == 408 ? ESP_ERR_TIMEOUT : code == 507 ? ESP_FAIL : ESP_ERR_INVALID_ARG);
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json; charset=utf-8");
@@ -1259,19 +1300,47 @@ static esp_err_t upload_handler(httpd_req_t *req) {
     bool font = kind == NAME_FONT, image = kind == NAME_IMAGE;
     if (font && !s_font_root[0]) return wifi_response(req, "409 Conflict", "{\"error\":\"字体需要 TF 卡，请挂载后重新进入传书\"}");
     if (image && !s_saver_root[0]) return wifi_response(req, "409 Conflict", "{\"error\":\"屏保图片需要 TF 卡，请挂载后重新进入传书\"}");
+    bool book_zip = false, renamed_by_tidy = false;
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-        httpd_query_key_value(query, "name", encoded, sizeof(encoded)) != ESP_OK ||
-        !decode_name_kind(encoded, name, sizeof(name), kind))
+        httpd_query_key_value(query, "name", encoded, sizeof(encoded)) != ESP_OK)
         return respond_error(req, 400);
+    if (kind == NAME_BOOK) {
+        // AJie：图书名不拒绝，整理成设备能存的名字（过长、非法字符、站点标记）；只在格式不支持时才拒绝。
+        // AJie: book names are not rejected; they are tidied into something the device can store (too long, illegal
+        // characters, site tags). Only an unsupported format is refused.
+        char raw[361];
+        if (!percent_decode_raw(encoded, raw, sizeof(raw))) return respond_error(req, 400);
+        renamed_by_tidy = transfer_name_sanitize(raw, name, sizeof(name));
+        book_zip = transfer_name_is_book_zip(name);
+        if (!transfer_name_book_ext_ok(name) && !book_zip) return respond_error(req, 415);
+        if (book_zip && (!s_cfg.hooks || !s_cfg.hooks->book_import_zip)) return respond_error(req, 415);
+    } else if (!decode_name_kind(encoded, name, sizeof(name), kind)) {
+        return respond_error(req, 400);
+    }
     const char *root = font ? s_font_root : image ? image_root_for(query) : s_root;
     struct stat root_st;
     if (image && root == (const char *)TRANSFER_OVERLAY_DIR) (void)mkdir("/sdcard/.ajie", 0755);
     if (image && (mkdir(root, 0755) && errno != EEXIST)) return respond_error(req, 507);
     if (image && (stat(root, &root_st) || !S_ISDIR(root_st.st_mode))) return respond_error(req, 507);
+    bool overwrite = httpd_query_key_value(query, "overwrite", replace, sizeof(replace)) == ESP_OK && !strcmp(replace, "1");
+    if (book_zip) {
+        // 压缩包先存成临时文件，导入后删除；名字固定，不占书架。/ The archive is stored as a temp file and deleted after import.
+        snprintf(name, sizeof(name), ".import.zip");
+        overwrite = true;
+    } else if (kind == NAME_BOOK && renamed_by_tidy) {
+        // 整理过的名字撞上了另一本不同大小的书：另起一个名字，绝不替换它。大小相同视为同一本，走原来的“替换或跳过”流程。
+        // A tidied name that collides with a different-sized book gets a fresh name so it never replaces it; the same size is
+        // treated as the same book and goes through the usual replace-or-skip flow.
+        char probe[320]; struct stat pst;
+        if (snprintf(probe, sizeof(probe), "%s/%s", root, name) < (int)sizeof(probe) && !stat(probe, &pst) &&
+            (size_t)pst.st_size != req->content_len) {
+            char fresh[121];
+            if (transfer_name_unique(root, name, fresh, sizeof(fresh))) snprintf(name, sizeof(name), "%s", fresh);
+        }
+    }
     int resolved = resolve_mutation_path(root, name, path, sizeof(path));
     if (resolved) return respond_error(req, resolved);
     snprintf(part, sizeof(part), "%s.part", path);
-    bool overwrite = httpd_query_key_value(query, "overwrite", replace, sizeof(replace)) == ESP_OK && !strcmp(replace, "1");
     portENTER_CRITICAL(&s_lock);
     if (!admission_begin(s_stopping, &s_upload_active)) {
         portEXIT_CRITICAL(&s_lock);
@@ -1286,7 +1355,7 @@ static esp_err_t upload_handler(httpd_req_t *req) {
     file_result_t result = upload_managed(path, part, req->content_len,
         font ? TRANSFER_FONT_MAX : image ? TRANSFER_SAVER_MAX : s_cfg.file_limit,
         s_cfg.free_bytes_cb(s_cfg.free_bytes_ctx), overwrite, s_buffer, TRANSFER_IO_BUF, receive_http, req, upload_progress,
-        kind == NAME_BOOK ? s_cfg.file_changed_cb : NULL);
+        kind == NAME_BOOK && !book_zip ? s_cfg.file_changed_cb : NULL);
     portENTER_CRITICAL(&s_lock);
     s_upload_active = false;
     if (result.changed) { s_status.done_count++; s_status.changed_count++; }
@@ -1305,6 +1374,43 @@ static esp_err_t upload_handler(httpd_req_t *req) {
     if (image && result.status == 413) {
         set_error(ESP_ERR_INVALID_ARG);
         return wifi_response(req, "413 Content Too Large", "{\"error\":\"图片超过 2 MB\"}");
+    }
+    if (kind == NAME_BOOK && result.status == 200 && !result.progress_cleanup_failed && !result.storage_cleanup_failed) {
+        cJSON *json = cJSON_CreateObject();
+        if (!json) return ESP_ERR_NO_MEM;
+        cJSON_AddBoolToObject(json, "ok", true);
+        if (book_zip) {
+            // 导入压缩包里的书，然后删掉临时文件。/ Import the books inside, then delete the temp file.
+            char report[120] = "";
+            int imported = s_cfg.hooks->book_import_zip(path, root, report, sizeof(report), s_cfg.hooks->ctx);
+            unlink(path);
+            if (imported < 0) {
+                cJSON_Delete(json);
+                set_error(ESP_ERR_INVALID_ARG);
+                httpd_resp_set_status(req, "422 Unprocessable Content");
+                httpd_resp_set_type(req, "application/json; charset=utf-8");
+                httpd_resp_sendstr(req, "{\"error\":\"压缩包里没有可导入的图书，或压缩包损坏\",\"code\":\"zip\"}");
+                return ESP_OK;
+            }
+            if (imported > 0) { portENTER_CRITICAL(&s_lock); s_status.changed_count += (unsigned)imported; portEXIT_CRITICAL(&s_lock); }
+            cJSON_AddNumberToObject(json, "imported", imported);
+            cJSON_AddStringToObject(json, "report", report);
+            return send_json(req, json);
+        }
+        const char *base = strrchr(path, '/');
+        char saved[121];
+        snprintf(saved, sizeof(saved), "%.120s", base ? base + 1 : path);
+        // 可选：按书名改名（设置里开）。/ Optional rename from the book's metadata (a setting).
+        char retitled[121];
+        if (s_cfg.hooks && s_cfg.hooks->book_post_upload &&
+            s_cfg.hooks->book_post_upload(path, retitled, sizeof(retitled), s_cfg.hooks->ctx)) {
+            snprintf(saved, sizeof(saved), "%.120s", retitled);
+            cJSON_AddBoolToObject(json, "retitled", true);
+        }
+        cJSON_AddStringToObject(json, "name", saved);
+        if (renamed_by_tidy) cJSON_AddBoolToObject(json, "tidied", true);
+        set_error(ESP_OK);
+        return send_json(req, json);
     }
     return file_response(req, result, false, path);
 }

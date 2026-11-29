@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 ajie
+# SPDX-License-Identifier: Apache-2.0
+#
+# 生成拼音输入法的字表 main/ajie_ime_table.inc：拼音音节 -> GB2312 汉字（常用字在前）。
+# 读音数据来自 components/read_pico_search/search_table.h（pypinyin 数据，见该目录 LICENSE.pypinyin）；
+# 字集取 GB2312 一、二级汉字，并按 main/assets/builtin.ttf 的 cmap 过滤（有 fontTools 时），保证候选都画得出来。
+# 排序：先“常用字表”（大致按现代汉语字频），再 GB2312 一级内码序，最后二级内码序。
+#
+# Generates main/ajie_ime_table.inc for the pinyin input method: syllable -> GB2312 hanzi (common ones first). Readings
+# come from components/read_pico_search/search_table.h (pypinyin data, see LICENSE.pypinyin there); the character set is
+# GB2312 levels 1 and 2, filtered by the built-in font's cmap when fontTools is present so every candidate can be drawn.
+# Usage: python3 tools/gen_ime_table.py
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "components/read_pico_search/search_table.h")
+OUT = os.path.join(ROOT, "main/ajie_ime_table.inc")
+FONT = os.path.join(ROOT, "main/assets/builtin.ttf")
+
+# 现代汉语常用字（大致按字频，自编的近似排序；只用于同音字的先后）。/ Common characters in rough frequency order.
+COMMON = (
+    "的一是不了在人有我他这个们中来上大为和国地到以说时要就出会可也你对生能而子那得于着下自之年过发后作里用道行所然家种事成方多经么去法"
+    "学如都同现当没动面起与好看天水小心还因其此想只主长把无高开又些前很已两三种样然想意进回外么定理从实最十手给点见做知可部话她分手二"
+    "问力正名本明等间加情新什公别民军老真次四第门相东政海口使教西再平听世气信北少关并内化由却代产入先山无书院者通被走电情合已常"
+    "体机量将么线社次各应但者员度表结更太月全反日产论题几解文德头物此被么系程路业体光斯今美才干总管她办任组制处吗区原己报造交完"
+    "性男张该系放打期吃住队接运西儿或步每思目识金马白认受空士南指选论决重神必展求教它快马向边提保至近且价流流六直北形青带响音术"
+    "活条红接候语石万场持府达让清利格转马反象易首感今非存万治共越快色神站资引亲议准准始转便共需据示王属容英包号具置温议省拿究买"
+    "考建客料县统整根房志容斗花言整除足设刻功许底算往改够求际装林布服往室连试店环类亮历终术找乐支站按钱破首早须则细飞府克类类呢"
+    "争叫夫观爱众整院离整整整整养商离似错简妈兵验雨份况宣康师观医哪随周满帮病传笑欢久倒弟终份兴普母留份准态极判故养景苦际初怕"
+    "险讲层担若简福丽秘怎抓复破亚旅害落亿罗终哈致夜围居语杜尽绝胜护艺危阿恩纪背突速守紧般旁既丰伤午顾静吧肯愿套假险念梦靠沉章"
+    "输孩案游轻亦创剧效顿伙卡负忽哥孙敢陈岁互谢竟序独灵爸愈般席编待惊顺味饭怪悲推泉怀莫兰跑巴坐诉扬宋欲偏肉喜厂尔欧驻夺帝细倍"
+    "迷怒湖卷晚帮阳封洗幼抱港镇爷轮短敌娘荣雪阵凡洋宗汤援拉尺待忙拍额伟版跟贵宝乡嘴迎鱼童聚渐聊秋稳尤宜奇漫触旧凭盘鼓挑迫仍"
+)
+
+# 少用读音：同一个字有几个读音时，下面这些 (字, 读音) 在该音节里排到最后。/ Rare readings: these (char, syllable) pairs sort last within their syllable.
+DEMOTE = {("的", "di"), ("得", "dei"), ("和", "hu"), ("和", "huo"), ("着", "zhao"), ("还", "huan"), ("行", "hang"), ("行", "heng"),
+          ("女", "ru"), ("了", "liao"), ("地", "de")}
+
+
+def load_table():
+    s = open(SRC, encoding="utf-8").read()
+
+    def arr(name):
+        m = re.search(r"static const (?:uint32_t|uint16_t|char) %s\[\] = \{(.*?)\n\};" % name, s, re.S)
+        return [int(x) for x in re.findall(r"\d+", m.group(1))]
+
+    cp = arr("search_codepoints")
+    gr = arr("search_groups")
+    go = arr("search_group_offsets")
+    rd = arr("search_readings")
+    so = arr("search_syllable_offsets")
+    sy = bytes(arr("search_syllables"))
+    syl = []
+    for o in so:
+        e = sy.index(b"\0", o)
+        syl.append(sy[o:e].decode())
+    index = {c: i for i, c in enumerate(cp)}
+
+    def readings(c):
+        i = index.get(c)
+        if i is None:
+            return []
+        g = gr[i]
+        a = go[g]
+        b = go[g + 1] if g + 1 < len(go) else len(rd)
+        return [syl[x] for x in rd[a:b]]
+
+    return readings
+
+
+def gb2312_sets():
+    l1, l2 = [], []
+    for hi in range(0xB0, 0xF8):
+        for lo in range(0xA1, 0xFF):
+            try:
+                ch = bytes([hi, lo]).decode("gb2312")
+            except UnicodeDecodeError:
+                continue
+            if len(ch) != 1 or not ("一" <= ch <= "鿿"):
+                continue
+            (l1 if hi <= 0xD7 else l2).append(ch)
+    return l1, l2
+
+
+def font_cmap():
+    try:
+        from fontTools.ttLib import TTFont
+        return set(TTFont(FONT).getBestCmap().keys())
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("no fontTools/cmap filter (%s)\n" % e)
+        return None
+
+
+def main():
+    readings = load_table()
+    l1, l2 = gb2312_sets()
+    cmap = font_cmap()
+    rank = {}
+    for ch in COMMON:
+        if ch not in rank:
+            rank[ch] = len(rank)
+    base = len(rank)
+    for i, ch in enumerate(l1):
+        rank.setdefault(ch, base + i)
+    base = len(rank)
+    for i, ch in enumerate(l2):
+        rank.setdefault(ch, base + i)
+    chars = [c for c in l1 + l2 if (cmap is None or ord(c) in cmap)]
+    dropped = len(l1) + len(l2) - len(chars)
+    by_syl = {}
+    for ch in chars:
+        for r in dict.fromkeys(readings(ord(ch))):
+            by_syl.setdefault(r, []).append(ch)
+    syls = sorted(by_syl)
+    ordered = []
+    for sy in syls:
+        lst = by_syl[sy]
+        lst.sort(key=lambda c: ((c, sy) in DEMOTE, rank.get(c, 10 ** 6)))
+        ordered.append(lst)
+    flat = [ord(c) for lst in ordered for c in lst]
+    offs = [0]
+    for lst in ordered:
+        offs.append(offs[-1] + len(lst))
+    names = "\0".join(syls) + "\0"
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write("/*\n * SPDX-FileCopyrightText: 2026 ajie\n * SPDX-License-Identifier: Apache-2.0\n *\n")
+        f.write(" * 由 tools/gen_ime_table.py 生成，勿手改。读音数据来自 components/read_pico_search（pypinyin，见 LICENSE.pypinyin）。\n")
+        f.write(" * Generated by tools/gen_ime_table.py; do not edit. Readings come from components/read_pico_search (pypinyin).\n */\n")
+        f.write("#define AJ_IME_SYL_N %d\n#define AJ_IME_CHAR_N %d\n" % (len(syls), len(flat)))
+        f.write("static const uint16_t k_ime_chars[AJ_IME_CHAR_N] = {\n")
+        for i in range(0, len(flat), 12):
+            f.write("    " + ", ".join("0x%04X" % x for x in flat[i:i + 12]) + ",\n")
+        f.write("};\nstatic const uint16_t k_ime_off[AJ_IME_SYL_N + 1] = {\n")
+        for i in range(0, len(offs), 16):
+            f.write("    " + ", ".join(str(x) for x in offs[i:i + 16]) + ",\n")
+        f.write("};\nstatic const uint16_t k_ime_name_off[AJ_IME_SYL_N] = {\n")
+        no, pos = [], 0
+        for sy in syls:
+            no.append(pos)
+            pos += len(sy) + 1
+        for i in range(0, len(no), 16):
+            f.write("    " + ", ".join(str(x) for x in no[i:i + 16]) + ",\n")
+        f.write("};\nstatic const char k_ime_names[] =\n")
+        for i in range(0, len(syls), 10):
+            f.write('    "' + "".join(s_ + "\\0" for s_ in syls[i:i + 10]) + '"\n')
+        f.write(";\n")
+    size = len(flat) * 2 + len(offs) * 2 + len(no) * 2 + len(names)
+    print("syllables %d chars %d (dropped by font filter %d) ~%d bytes" % (len(syls), len(flat), dropped, size))
+
+
+if __name__ == "__main__":
+    main()

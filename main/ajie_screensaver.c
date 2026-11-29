@@ -69,7 +69,9 @@ static int line_center(uint8_t* fb, int y, int px, int min_px, const char* s, bo
 // 页眉：左端一个实心方块 + 左文字 + 右文字，下面一条黑线。/ Masthead: a solid square, left text, right text and a rule below.
 static void mast(uint8_t* fb, const char* left, const char* right) {
     aj_fill(fb, (EpdRect){ M, 62, 22, 22 }, AJ_INK);
-    aj_text_t(fb, M + 38, 54, 30, left, true, AJ_T_INK, 15);
+    const int rw = (right && right[0]) ? aj_text_w(26, right, false) + 24 : 0;
+    const int lpx = aj_fit_px(left, 30, 20, AJ_W - 2 * M - 38 - rw, true);  // 设备名称较长时缩小 / shrink a long device name
+    aj_text_t(fb, M + 38, 54 + (30 - lpx) / 2, lpx, left, true, AJ_T_INK, 15);
     if (right && right[0]) aj_text_right_t(fb, AJ_W - M, 58, 26, right, false, AJ_T_INK, 15);
     aj_fill(fb, (EpdRect){ M, 106, AJ_W - 2 * M, 3 }, AJ_INK);
 }
@@ -78,7 +80,10 @@ static void mast(uint8_t* fb, const char* left, const char* right) {
 static void foot(uint8_t* fb, const char* text) {
     aj_fill(fb, (EpdRect){ M, AJ_H - 104, AJ_W - 2 * M, 2 }, AJ_INK);
     for (int i = 0; i < 3; i++) aj_fill(fb, (EpdRect){ M + i * 26, AJ_H - 76, 14, 14 }, AJ_INK);
-    if (text && text[0]) aj_text_right_t(fb, AJ_W - M, AJ_H - 82, 26, text, false, AJ_T_INK, 15);
+    if (text && text[0]) {
+        const int fpx = aj_fit_px(text, 26, 18, AJ_W - 2 * M - 120, false);
+        aj_text_right_t(fb, AJ_W - M, AJ_H - 82 + (26 - fpx) / 2, fpx, text, false, AJ_T_INK, 15);
+    }
 }
 
 // 一列文字：以 cx 为中心，太宽就缩小。/ One column of text centered on cx, shrinking when too wide.
@@ -91,7 +96,7 @@ static void col_text(uint8_t* fb, int cx, int y, int maxw, int px, const char* s
 static void date_str(char* out, size_t n) {
     int y, mo, d, wd;
     if (today(&y, &mo, &d, &wd)) snprintf(out, n, "%d月%d日  周%s", mo, d, aj_wday_names[wd]);
-    else snprintf(out, n, "AJie");
+    else snprintf(out, n, "%s", ajie_prefs_device_name());
 }
 
 /* ---- 图片 / Pictures ---- */
@@ -154,7 +159,7 @@ static void draw_poem(uint8_t* fb) {
         if (ajie_lunar_from_solar(y, mo, d, &l)) snprintf(u, sizeof(u), "%s", l.date_str);
         mast(fb, t, u);
     } else {
-        mast(fb, "AJie", "");
+        mast(fb, ajie_prefs_device_name(), "");
     }
     char poem[512];
     const int i = aj_poem_today();
@@ -174,9 +179,11 @@ static void draw_poem(uint8_t* fb) {
             aj_text_right_t(fb, AJ_W - M, ty + 36, 30, t, false, AJ_T_INK, 15);
         }
     } else {
-        aj_text_center_t(fb, AJ_W / 2, AJ_H / 2 - 80, AJ_PX_HERO, "AJie", true, AJ_T_INK, 15);
+        const char* nm = ajie_prefs_device_name();
+        const int hp = aj_fit_px(nm, AJ_PX_HERO, 60, AJ_W - 2 * M, true);
+        aj_text_center_t(fb, AJ_W / 2, AJ_H / 2 - 80 + (AJ_PX_HERO - hp) / 2, hp, nm, true, AJ_T_INK, 15);
     }
-    foot(fb, "AJie");
+    foot(fb, ajie_prefs_device_name());
 }
 
 /* ---- 书籍封面 / Book cover ---- */
@@ -503,7 +510,7 @@ static void draw_mosaic(uint8_t* fb) {
     int y = 2026, mo = 1, d = 1, wd = 0;
     const bool have = today(&y, &mo, &d, &wd);
     char t[64];
-    mast(fb, have ? "方块" : "AJie", "");
+    mast(fb, have ? "方块" : ajie_prefs_device_name(), "");
     const int layout = have ? d % 3 : 0;
     const int w = AJ_W - 2 * M, oy = 140, gap = 24;
     EpdRect a, b, c;
@@ -531,9 +538,18 @@ static void draw_mosaic(uint8_t* fb) {
         else snprintf(t, sizeof(t), "星期%s", aj_wday_names[wd]);
         line_center(fb, 940, 42, 28, t, true, AJ_W - 2 * M);
     } else {
-        aj_text_center_t(fb, AJ_W / 2, 700, AJ_PX_HERO, "AJie", true, AJ_T_INK, 15);
+        const char* nm = ajie_prefs_device_name();
+        const int hp = aj_fit_px(nm, AJ_PX_HERO, 60, AJ_W - 2 * M, true);
+        aj_text_center_t(fb, AJ_W / 2, 700 + (AJ_PX_HERO - hp) / 2, hp, nm, true, AJ_T_INK, 15);
     }
     foot(fb, "");
+}
+
+// 图片类屏保找不到图片（比如换了 TF 卡、文件夹是空的）时，不再退回显示日期时间的诗文页，而是一张干净的白屏加月亮徽标。
+// When a picture saver finds no usable picture (new TF card, empty folder) it no longer falls back to the date-and-poem page; it shows a clean white screen with the moon badge.
+static void blank_with_badge(uint8_t* fb) {
+    ui_clear_page(fb);
+    (void)ajie_screensaver_draw_badge(fb);
 }
 
 void ajie_screensaver_draw(uint8_t* fb, const uint8_t* classic_image) {
@@ -542,16 +558,17 @@ void ajie_screensaver_draw(uint8_t* fb, const uint8_t* classic_image) {
         case AJ_SAVER_ALMANAC: if (draw_almanac(fb)) return; break;
         case AJ_SAVER_CLASSIC: ui_draw_full_image(fb, classic_image); return;
         case AJ_SAVER_COVER: if (draw_cover(fb)) return; break;
-        case AJ_SAVER_PHOTO: if (draw_photo(fb)) return; break;
+        case AJ_SAVER_PHOTO: if (draw_photo(fb)) return; blank_with_badge(fb); return;
         case AJ_SAVER_STATS: draw_stats(fb); return;
         case AJ_SAVER_CALENDAR: if (draw_calendar(fb)) return; break;
         case AJ_SAVER_MOSAIC: draw_mosaic(fb); return;
-        case AJ_SAVER_FRAME: if (ajie_frame_saver_draw(fb)) return; break;
+        case AJ_SAVER_FRAME: if (ajie_frame_saver_draw(fb)) return; blank_with_badge(fb); return;
         case AJ_SAVER_TICKET: if (draw_ticket(fb)) return; break;
         case AJ_SAVER_OVERLAY:  // 纯白底：一张透明贴纸 / plain white: a transparent sticker
             ui_clear_page(fb);
             if (ajie_overlay_draw(fb, NULL)) return;
-            break;
+            blank_with_badge(fb);
+            return;
         default: break;
     }
     draw_poem(fb);

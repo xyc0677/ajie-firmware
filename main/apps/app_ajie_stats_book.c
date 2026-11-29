@@ -11,6 +11,7 @@
  */
 #include <stdio.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
 #include "ajie_stats.h"
 #include "ajie_ui.h"
@@ -37,6 +38,30 @@ static void card(uint8_t* fb, int col, int row, const char* label, const char* v
     const int w = (AJ_W - 2 * AJ_MARGIN - GAP) / 2;
     const int y = AJ_BODY_TOP + 20 + BIG_H + 30 + row * (CARD_H + GAP);
     aj_st_metric(fb, (EpdRect){ AJ_MARGIN + col * (w + GAP), y, w, CARD_H }, label, value, unit, NULL);
+}
+
+// 近 30 天每天读这本书的分钟：纯黑白柱状图，最高的一天标在右上。
+// Minutes on this book per day over the last 30 days: a pure black-and-white bar chart; the peak is noted top right.
+#define CURVE_DAYS 30
+static void draw_curve(uint8_t* fb, uint32_t hash, int y) {
+    uint16_t m[CURVE_DAYS] = {0};
+    const int total = ajie_stats_book_days(hash, CURVE_DAYS, m);
+    aj_text_t(fb, AJ_MARGIN, y, AJ_PX_SMALL, "近 30 天", true, AJ_T_INK, 15);
+    if (total < 0) { aj_text_right_t(fb, AJ_W - AJ_MARGIN, y + 4, AJ_PX_TINY, "时间未对，暂无曲线", false, AJ_T_INK, 15); return; }
+    int peak = 0;
+    for (int i = 0; i < CURVE_DAYS; i++) if (m[i] > peak) peak = m[i];
+    char t[48];
+    snprintf(t, sizeof(t), aj_tr("共 %d 分钟 · 最多一天 %d 分"), total, peak);
+    aj_text_right_t(fb, AJ_W - AJ_MARGIN, y + 4, AJ_PX_TINY, t, false, AJ_T_INK, 15);
+    const int x0 = AJ_MARGIN, w = AJ_W - 2 * AJ_MARGIN, top = y + 44, h = 84, base = top + h;
+    const int step = w / CURVE_DAYS;
+    for (int i = 0; i < CURVE_DAYS; i++) {
+        const int bh = peak ? (m[i] * h + peak - 1) / peak : 0;
+        const int bx = x0 + i * step + 2;
+        if (bh > 0) aj_fill(fb, (EpdRect){ bx, base - bh, step - 4, bh }, AJ_INK);
+        else aj_fill(fb, (EpdRect){ bx, base - 3, step - 4, 3 }, AJ_INK);
+    }
+    aj_fill(fb, (EpdRect){ x0, base, w, 3 }, AJ_INK);
 }
 
 static void book_render(app_ctx_t* ctx, uint8_t* fb) {
@@ -81,6 +106,7 @@ static void book_render(app_ctx_t* ctx, uint8_t* fb) {
     aj_st_date(v, sizeof(v), b->last_day, true);
     card(fb, 1, 2, "最后阅读", v, "");
     if (lb) aj_button(fb, open_rect(), b->finished ? "重新打开" : "继续阅读", true);
+    draw_curve(fb, b->hash, open_rect().y + open_rect().height + 22);
 }
 
 static void book_enter(app_ctx_t* ctx) {

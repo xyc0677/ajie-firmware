@@ -21,6 +21,8 @@
 
 #include "ajie_perf.h"
 #include "ajie_prefs.h"
+#include "ajie_textinput.h"
+#include "ajie_ime.h"
 #include "ajie_splash.h"
 #include "ajie_ui.h"
 #include "ajie_widgets_extra.h"
@@ -415,6 +417,8 @@ int main(int argc, char** argv) {
     // AJIE_LANG=en / AJIE_LARGE=1：预览英文界面与大字号。/ Preview the English UI and the large UI size.
     { const char* l = getenv("AJIE_LANG"); if (l && !strcmp(l, "en")) ajie_i18n_set_lang(AJ_LANG_EN); }
     if (getenv("AJIE_LARGE")) ajie_i18n_set_ui_large(true);
+    // AJIE_DEVNAME：预览自定义设备名称。/ Preview a custom device name.
+    { const char* n = getenv("AJIE_DEVNAME"); if (n) ajie_prefs_set_device_name(n); }
     app_ctx_t ctx = { .fb = s_fb };
     ajie_library_scan();
     // 模拟半年的阅读记录。/ Sample half a year of reading.
@@ -431,6 +435,33 @@ int main(int argc, char** argv) {
     s_b.total_sec = 6340 * 60; s_b.pages = 15873; s_b.finished_n = 7; s_b.best_streak = 23;
 
     ajie_splash_draw(s_fb, 2);                        save(argv[2], "00-splash");
+    // AJIE_ONLY=brand：只渲染带品牌名的三处（开机画面已画、设置名字卡、关于页），其余页面用到的外部符号不用链接。
+    // AJIE_ONLY=brand: render only the three brand spots (splash drawn above, settings name card, About); the other pages'
+    // external symbols need not be linked.
+    // AJIE_ONLY=ime：只渲染共用输入页（英文、拼音空串、拼音候选、翻页、已输入中文）。
+    // AJIE_ONLY=ime: render only the shared input page (English, empty pinyin, candidates, paging, committed Chinese).
+    if (getenv("AJIE_ONLY") && !strcmp(getenv("AJIE_ONLY"), "ime")) {
+        extern const app_desc_t app_ajie_textinput;
+        ajie_prefs_set_ime_zh(false);
+        ajie_textinput_open(&ctx, "设备名称", "留空恢复默认名称", "Read", 16, 0, true, NULL);
+        app_ajie_textinput.on_enter(&ctx);
+        app_ajie_textinput.render(&ctx, s_fb); save(argv[2], "ime-1-english");
+        ajie_prefs_set_ime_zh(true);
+        ajie_textinput_open(&ctx, "设备名称", "留空恢复默认名称", "小明", 16, 0, true, NULL);
+        app_ajie_textinput.render(&ctx, s_fb); save(argv[2], "ime-2-pinyin-empty");
+        for (const char* c = "nihao"; *c; c++) ajie_ime_push(*c);
+        app_ajie_textinput.render(&ctx, s_fb); save(argv[2], "ime-3-nihao");
+        ajie_ime_reset();
+        for (const char* c = "shi"; *c; c++) ajie_ime_push(*c);
+        app_ajie_textinput.render(&ctx, s_fb); save(argv[2], "ime-4-shi-paging");
+        return 0;
+    }
+    if (getenv("AJIE_ONLY")) {
+        app_ajie_settings.on_enter(&ctx);
+        app_ajie_settings.render(&ctx, s_fb); save(argv[2], "03-settings");
+        app_ajie_about.render(&ctx, s_fb); save(argv[2], "13-about");
+        return 0;
+    }
     ui_gesture_event_t up = { .type = UI_GESTURE_SWIPE_U };
     for (int style = 0; style < 2; style++) {
         char n[64];

@@ -9,3 +9,6 @@ const char* ajie_prefs_shelf_dir(void) { return ""; }
 #include <stdbool.h>
 // 图片文件夹判断：测试里没有图片文件夹。/ Picture-folder check: the test has no picture folders.
 bool book_comic_dir_has_images(const char* dir) { (void)dir; return false; }
+// 生成封面：测试里关掉，书库行为与以前一致。/ Generated covers are off in the test, so the library behaves as before.
+bool ajie_prefs_gen_cover(void) { return false; }
+bool ajie_cover_generate(const char* title, const char* author, unsigned char* out) { (void)title; (void)author; (void)out; return false; }

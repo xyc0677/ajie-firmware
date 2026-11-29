@@ -275,12 +275,12 @@ class Runner:
                 else:
                     self.check("翻页耗时日志", False, "没看到 'reader time turn' 行")
                 # 工具栏 / toolbar
-                self.cmd("tap 342 608")
+                self.cmd("key 2")  # 中键开关工具栏，不依赖工具栏按钮的位置 / the middle key toggles the toolbar, independent of tile positions
                 time.sleep(1.0)  # 真人点按的节奏；连点会制造不真实的并发 / human pace; rapid taps create unrealistic overlap
                 st = self.wait_state(lambda x: x.get("toolbar") == "1", 10.0) or {}
                 self.check("工具栏打开", st.get("toolbar") == "1", f"toolbar={st.get('toolbar')}")
                 time.sleep(1.0)
-                self.cmd("tap 342 608")
+                self.cmd("key 2")  # 中键开关工具栏，不依赖工具栏按钮的位置 / the middle key toggles the toolbar, independent of tile positions
                 time.sleep(1.0)
                 st = self.wait_state(lambda x: x.get("toolbar") == "0", 10.0) or {}
                 self.check("工具栏收起", st.get("toolbar") == "0", f"toolbar={st.get('toolbar')}")

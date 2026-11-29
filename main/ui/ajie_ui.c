@@ -167,6 +167,11 @@ int aj_text_w(int px, const char* s, bool bold) {
     return w;
 }
 
+int aj_fit_px(const char* s, int px, int min_px, int maxw, bool bold) {
+    while (px > min_px && aj_text_w(px, s, bold) > maxw) px -= 2;
+    return px < min_px ? min_px : px;
+}
+
 void aj_text_center(uint8_t* fb, int cx, int y_top, int px, const char* s, bool bold, bool inv) {
     aj_text(fb, cx - aj_text_w(px, s, bold) / 2, y_top, px, s, bold, inv);
 }
@@ -548,30 +553,49 @@ void aj_generated_cover(uint8_t* fb, EpdRect r, const char* title, const char* a
 
 /* ---- 组件 / Components ---- */
 
-static void draw_battery(uint8_t* fb, int xr, int cy, int pct, bool charging) {
+// 闪电：10×18，用逐行色带画，放在电池左边的白底上。/ Lightning bolt, 10x18, drawn as row spans on the white ground left of the battery.
+static void draw_bolt(uint8_t* fb, int x, int y) {
+    for (int r = 0; r < 18; r++) {
+        int xl, xr;
+        if (r < 10) { xl = 5 - r / 2; xr = xl + 4; }
+        else { xr = 9 - (r - 9) / 2; xl = xr - 4; }
+        aj_fill(fb, (EpdRect){ x + xl, y + r, xr - xl + 1, 1 }, AJ_INK);
+    }
+}
+
+// 电池：正极帽、充满时整格涂满、低电量（≤20%）外框加粗、充电/满电时左边画闪电。
+// Battery: positive cap, fully filled when full, a heavier frame at <=20%, a bolt on the left while charging or full.
+static void draw_battery(uint8_t* fb, int xr, int cy, int pct, bool charging, bool full) {
     const int w = 44, h = 22;
+    const bool low = pct >= 0 && pct <= 20 && !charging && !full;
     EpdRect body = { xr - w - 4, cy - h / 2, w, h };
-    aj_round_stroke(fb, body, 5, 2, AJ_INK);
+    aj_round_stroke(fb, body, 5, low ? 3 : 2, AJ_INK);
     aj_fill(fb, (EpdRect){ body.x + w, cy - 5, 4, 10 }, AJ_INK);
-    int fw = (w - 8) * (pct < 0 ? 0 : pct) / 100;
+    const int inner = w - 8;
+    int fw = inner * (pct < 0 ? 0 : pct) / 100;
+    if (full || pct >= 100) fw = inner;
+    else if (pct > 0 && fw < 2) fw = 2;  // 有电就至少露一点 / at least a sliver when there is charge
     if (fw > 0) aj_fill(fb, (EpdRect){ body.x + 4, body.y + 4, fw, h - 8 }, AJ_INK);
+    int tx = body.x - 10;
+    if (charging || full) { draw_bolt(fb, body.x - 16, cy - 9); tx = body.x - 22; }
     char t[16];
-    if (pct >= 0) snprintf(t, sizeof(t), "%s%d%%", charging ? "充电 " : "", pct);
+    if (pct >= 0) snprintf(t, sizeof(t), "%s%d%%", charging && !full ? "充电 " : "", pct);
     else snprintf(t, sizeof(t), "--");
-    aj_text_right_t(fb, body.x - 10, cy - AJ_PX_TINY / 2 - 2, AJ_PX_TINY, t, false, AJ_T_INK, 15);
+    aj_text_right_t(fb, tx, cy - AJ_PX_TINY / 2 - 2, AJ_PX_TINY, t, false, AJ_T_INK, 15);
 }
 
 void aj_status_bar(uint8_t* fb, bool show_time) {
     const int cy = AJ_STATUS_H / 2 + 2;
     if (show_time) {
         int y, mo, d, wd, h, mi;
-        char t[16] = "AJie";
+        char t[AJ_DEVICE_NAME_BYTES];
+        snprintf(t, sizeof(t), "%s", ajie_prefs_device_name());
         if (aj_local_time(&y, &mo, &d, &wd, &h, &mi)) snprintf(t, sizeof(t), "%02d:%02d", h, mi);
         aj_text_t(fb, AJ_MARGIN, cy - AJ_PX_TINY / 2 - 2, AJ_PX_TINY, t, true, AJ_T_INK, 15);
     }
     bool chg = false;
     int pct = aj_battery_percent(&chg);
-    draw_battery(fb, AJ_W - AJ_MARGIN, cy, pct, chg);
+    draw_battery(fb, AJ_W - AJ_MARGIN, cy, pct, chg, aj_battery_full());
 }
 
 EpdRect aj_header_back_rect(void) {
@@ -742,14 +766,64 @@ bool aj_local_time(int* year, int* mon, int* day, int* wday, int* hour, int* min
     return true;
 }
 
-int aj_battery_percent(bool* charging) {
-    if (charging) *charging = false;
-    if (!read_pico_pmu_ready()) return -1;
+// 电量显示的状态：迟滞与“已充满”判定。soc 在满电充电时常停在 99%，这里用充电状态（已充满/充电器停止）补成 100。
+// Battery display state: hysteresis and the "full" decision. The gauge often sticks at 99% when full on the charger, so the
+// charge state (full / charger stopped) lifts it to 100.
+static int s_disp_pct = -1;
+static bool s_disp_full;
+
+static void battery_update(int* pct, bool* charging, bool* full) {
+    *pct = -1; *charging = false; *full = false;
+    if (!read_pico_pmu_ready()) return;
     const pmu_snapshot_t* s = read_pico_pmu_get();
-    if (!s->status_ok) return -1;
-    if (charging) *charging = s->charge_state == PMU_CHARGE_CHARGING;
-    int p = s->soc_permille / 10;
-    return p > 100 ? 100 : p;
+    if (!s->status_ok) return;
+    const int raw = s->soc_permille / 10 > 100 ? 100 : s->soc_permille / 10;
+    const bool charging_now = s->charge_state == PMU_CHARGE_CHARGING;
+    const bool inferred_full = s->charge_state == PMU_CHARGE_FULL_INFERRED;
+    const bool on_power = charging_now || inferred_full || (s->flags & PMU_STATUS_CHARGING_ACTIVE) != 0;
+    // 已充满：芯片推断已满；或在位、读数 ≥99.5%；或在位、读数 ≥99% 且充电已停止（涓流结束）。
+    // Full: inferred full by the chip; or on power with >=99.5%; or on power with >=99% and charging has stopped.
+    const bool full_now = inferred_full || (on_power && s->soc_permille >= 995) ||
+                          (on_power && s->soc_permille >= 990 && !charging_now);
+    if (full_now) {
+        s_disp_pct = 100; s_disp_full = true;
+    } else {
+        s_disp_full = false;
+        if (s_disp_pct < 0) s_disp_pct = raw > 99 ? 99 : raw;
+        else if (on_power) {
+            // 充电中只升不降（读数小抖动 ≤2 忽略），最高 99，到 100 靠“已充满”。 / Charging: rise only (ignore <=2 jitter), cap at 99.
+            if (raw > s_disp_pct) s_disp_pct = raw > 99 ? 99 : raw;
+            else if (raw < s_disp_pct - 2) s_disp_pct = raw;
+        } else {
+            // 放电：只降不升（升 ≤2 忽略）；从 100 起 97 以上都保持 100，避免刚拔线就掉到 99/98。
+            // Discharging: fall only (ignore rises <=2); from 100 stay at 100 while the gauge reads >=97 so it does not drop to 99/98 the moment the cable comes out.
+            if (s_disp_pct == 100 && raw >= 97) { /* keep 100 */ }
+            else if (raw < s_disp_pct) s_disp_pct = raw;
+            else if (raw > s_disp_pct + 2) s_disp_pct = raw > 99 ? 99 : raw;
+        }
+    }
+    *pct = s_disp_pct;
+    *charging = charging_now && !s_disp_full;
+    *full = s_disp_full;
+}
+
+int aj_battery_percent(bool* charging) {
+    int pct; bool chg, full;
+    battery_update(&pct, &chg, &full);
+    if (charging) *charging = chg;
+    return pct;
+}
+
+bool aj_battery_full(void) {
+    int pct; bool chg, full;
+    battery_update(&pct, &chg, &full);
+    return full;
+}
+
+int aj_battery_mv(void) {
+    if (!read_pico_pmu_ready()) return 0;
+    const pmu_snapshot_t* s = read_pico_pmu_get();
+    return s->status_ok ? s->battery_mv : 0;
 }
 
 /* ---- 诗文 / Poems ---- */

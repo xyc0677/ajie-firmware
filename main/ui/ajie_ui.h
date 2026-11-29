@@ -62,6 +62,9 @@ void aj_text_right(uint8_t* fb, int xr, int y_top, int px, const char* s, bool b
 void aj_text_center_t(uint8_t* fb, int cx, int y_top, int px, const char* s, bool bold, int tone, int bg);
 void aj_text_right_t(uint8_t* fb, int xr, int y_top, int px, const char* s, bool bold, int tone, int bg);
 int aj_text_w(int px, const char* s, bool bold);
+/// 太宽就逐步缩小字号（不低于 min_px），返回实际字号；设备名称这类用户可改的文字用它避免溢出。
+/// Shrink the size step by step while wider than maxw (not below min_px); returns the size used. For user-editable text such as the device name.
+int aj_fit_px(const char* s, int px, int min_px, int maxw, bool bold);
 /// 按宽度折行（中文逐字、英文按词），最多 max_lines 行，溢出加省略号；返回下一行 y。
 /// Wrap to width (per CJK char, per English word), up to max_lines with an ellipsis; returns next line y.
 int aj_text_wrap_t(uint8_t* fb, int x, int y_top, int width, int px, int line_h,
@@ -155,7 +158,13 @@ int aj_poem_boot_index(void);
 /// 今日诗文下标（按日期；未对时用开机随机）。/ Today's poem index (by date, or the boot pick).
 int aj_poem_today(void);
 bool aj_local_time(int* year, int* mon, int* day, int* wday, int* hour, int* min);
+/// 电量百分比（-1 = 读不到）。充满时返回 100，放电时带迟滞、不来回跳；charging 只在真正充电中为 true。
+/// / Battery percent (-1 = unknown). 100 when full; hysteresis while discharging so it does not flicker; charging is true only while really charging.
 int aj_battery_percent(bool* charging);
+/// 充电器在位且已充满（图标画满）。/ Charger present and the battery is full (the icon is drawn full).
+bool aj_battery_full(void);
+/// 电池电压（mV），读不到返回 0。/ Battery voltage in mV, 0 when unknown.
+int aj_battery_mv(void);
 extern const char* const aj_wday_names[7];
 
 #ifdef __cplusplus

@@ -63,6 +63,10 @@ esp_err_t ajie_bookmarks_add(const aj_bookmark_t* bm);
 esp_err_t ajie_bookmarks_remove(int index);
 /// 所有书的书签总数（成就用；首次调用扫一遍目录，之后随增删更新）。/ Bookmarks across all books (for achievements; scans once, then tracks changes).
 int ajie_bookmarks_total(void);
+/// 读任意一本书的书签（不影响当前装载的那本）；返回条数。/ Read any book's bookmarks (the loaded book is untouched); the count.
+int ajie_bookmarks_read_for(const char* path, aj_bookmark_t* out, int max);
+/// 书签目录里某个 .bm 文件属于哪本书（读文件头）；空文件返回 false。 / The book a .bm file belongs to (reads the header); false for an empty file.
+bool ajie_bookmarks_file_path(const char* file_name, char* path, size_t cap);
 /// 从章节正文 off 处摘一小段（跳过开头空白，换行变空格，按字符边界截断）。
 /// Take a short excerpt at off in the chapter text (skips leading blanks, newlines become spaces, cut on char boundaries).
 void ajie_bookmark_snippet(const char* text, size_t len, size_t off, char* out, size_t cap);

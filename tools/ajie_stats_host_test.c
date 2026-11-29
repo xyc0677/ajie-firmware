@@ -23,6 +23,17 @@ int g_fake_nvs_writes;
 #include "../main/ajie_stats.c"
 #include "../main/ajie_achievements.c"
 
+// 年度报告：书库与分类用测试里的小表。/ Year report: a small table stands in for the library and shelves.
+#define AJ_YEAR_HOST_TEST 1
+#include "ajie_year_stubs.h"
+#include "../main/ajie_year.c"
+static aj_book_t g_lib[4];
+static int g_nlib;
+int ajie_library_count(void) { return g_nlib; }
+const aj_book_t* ajie_library_at(int i) { return i >= 0 && i < g_nlib ? &g_lib[i] : NULL; }
+int ajie_shelves_of(const aj_book_t* b) { return b->cat; }
+bool ajie_shelves_name(int i, char* out, size_t cap) { snprintf(out, cap, i == 0 ? "小说" : "历史"); return true; }
+
 static int g_y = 2026, g_m = 11, g_d = 28;
 static bool g_dated = true;
 
@@ -284,6 +295,63 @@ int main(void) {
     printf("merge: log on card %d\n", count_cb_n);
     CHECK(count_cb_n == 4);
 #endif
+
+
+    // 12. 年度报告、年度目标、逐书 30 天曲线。/ Year report, year goal and the per-book 30-day curve.
+    CHECK(ajie_stats_year_goal() == 12);
+    CHECK(ajie_stats_set_year_goal(24) && ajie_stats_year_goal() == 24);
+    CHECK(!ajie_stats_set_year_goal(0) && !ajie_stats_set_year_goal(100) && ajie_stats_year_goal() == 24);
+    ajie_stats_cycle_year_goal();
+    CHECK(ajie_stats_year_goal() == 36);
+    ajie_stats_cycle_year_goal();
+    ajie_stats_cycle_year_goal();
+    CHECK(ajie_stats_year_goal() == 6);  // 52 → 6 回绕 / wraps
+    ajie_stats_set_year_goal(12);
+    ajie_stats_reset();
+    CHECK(ajie_stats_year_goal() == 12);  // 重置保留年度目标 / reset keeps the year goal
+    ajie_stats_books_load();
+    const char* pa = "/sdcard/books/a.epub";
+    const char* pb = "/sdcard/books/b.epub";
+    const char* pc = "/sdcard/books/c.epub";
+    snprintf(g_lib[0].path, sizeof(g_lib[0].path), "%s", pa); snprintf(g_lib[0].author, sizeof(g_lib[0].author), "甲"); g_lib[0].cat = 0;
+    snprintf(g_lib[1].path, sizeof(g_lib[1].path), "%s", pb); snprintf(g_lib[1].author, sizeof(g_lib[1].author), "乙"); g_lib[1].cat = 0;
+    snprintf(g_lib[2].path, sizeof(g_lib[2].path), "%s", pc); snprintf(g_lib[2].author, sizeof(g_lib[2].author), "乙"); g_lib[2].cat = 1;
+    g_nlib = 3;
+    set_day(days_from_civil(2026, 3, 5));
+    session(pa, "甲书", 30, 100, 0, 100);   // 50 分钟，读完 / 50 min, finished
+    set_day(days_from_civil(2026, 3, 6));
+    session(pb, "乙书", 20, 90, 0, 40);    // 30 分钟 / 30 min
+    set_day(days_from_civil(2026, 11, 20));
+    session(pc, "丙书", 20, 90, 0, 100);   // 30 分钟，读完 / 30 min, finished
+    set_day(days_from_civil(2026, 11, 28));
+    session(pb, "乙书", 12, 60, 40, 55);   // 12 分钟 / 12 min
+    aj_year_t yr;
+    ajie_year_compute(&yr);
+    printf("year: %d finished=%d total=%d days=%d streak=%d mar=%d nov=%d longest=%d/%s author=%s(%d) cat=%s(%d)\n", yr.year, yr.finished,
+           yr.total_min, yr.read_days, yr.best_streak, yr.month_min[2], yr.month_min[10], yr.longest_min, yr.longest_title,
+           yr.fav_author, yr.fav_author_min, yr.fav_cat, yr.fav_cat_min);
+    CHECK(yr.dated && yr.year == 2026 && yr.goal == 12);
+    CHECK(yr.finished == 2);
+    CHECK(yr.read_days == 4 && yr.best_streak == 2);
+    CHECK(yr.total_min >= 120 && yr.total_min <= 125);
+    CHECK(yr.month_min[2] >= 78 && yr.month_min[2] <= 82 && yr.month_min[10] >= 40 && yr.month_min[10] <= 43);
+    CHECK(yr.month_min[0] == 0 && yr.month_min[11] == 0);
+    CHECK(yr.longest_min >= 49 && yr.longest_min <= 51 && !strcmp(yr.longest_title, "甲书") && yr.longest_day == days_from_civil(2026, 3, 5));
+    CHECK(!strcmp(yr.fav_author, "乙") && yr.fav_author_min >= 70);  // 乙 30+30+12 > 甲 50
+    CHECK(!strcmp(yr.fav_cat, "小说"));                              // 小说 50+30+12 > 历史 30
+    // 逐书 30 天曲线：乙书今天 12 分钟，11 月 20 日之前的不在窗口外。/ Per-book curve: 乙's 12 minutes today.
+    uint16_t cv[30];
+    const int tot = ajie_stats_book_days(ajie_stats_path_hash(pb), 30, cv);
+    printf("curve: total=%d today=%d d-8=%d\n", tot, cv[29], cv[21]);
+    CHECK(tot >= 11 && tot <= 13 && cv[29] >= 11 && cv[29] <= 13 && cv[0] == 0);
+    CHECK(ajie_stats_book_days(ajie_stats_path_hash(pa), 30, cv) == 0);  // 甲书不在这 30 天里 / not in the window
+    CHECK(ajie_stats_book_days(1, 65, cv) == -1);
+    // 未对时：报告不生成，曲线返回 -1。/ Undated: no report, curve -1.
+    g_dated = false;
+    ajie_year_compute(&yr);
+    CHECK(!yr.dated && yr.finished == 0 && ajie_stats_book_days(ajie_stats_path_hash(pb), 30, cv) == -1);
+    g_dated = true;
+    set_day(days_from_civil(2026, 11, 28));
 
     // 11. 日期换算。/ Date conversion.
     int y, m, d, wd;

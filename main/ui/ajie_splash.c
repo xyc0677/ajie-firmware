@@ -6,6 +6,7 @@
  * AJie boot splash: a centered AJie wordmark, a random reading poem and a thin progress bar.
  */
 #include "ajie_splash.h"
+#include "ajie_prefs.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -34,7 +35,9 @@ static bool is_english(const char* s) {
 void ajie_splash_draw(uint8_t* fb, int step) {
     ui_clear_page(fb);
     const int top = 300;
-    aj_text_center_t(fb, AJ_W / 2, top, 160, "AJie", true, AJ_T_INK, 15);
+    const char* brand = ajie_prefs_device_name();
+    const int bpx = aj_fit_px(brand, 160, 56, AJ_W - 80, true);  // 名称长就缩小，垂直居中到原位置 / long names shrink, kept centred on the old spot
+    aj_text_center_t(fb, AJ_W / 2, top + (160 - bpx) / 2, bpx, brand, true, AJ_T_INK, 15);
     aj_text_center_t(fb, AJ_W / 2, top + 196, AJ_PX_SMALL, "小纸 Pico", false, AJ_T_HINT, 15);
 
     char poem[512];

@@ -446,3 +446,18 @@ DU/GL16 差分刷只驱动“变了”的像素。旧字消失处，粒子没推
 ### 15.6 日志检查脚本
 
 `tools/display_log_report.py LOG [LOG…]`（或 `--json`、`-` 读标准输入）：统计每种刷新方式（`perf` 行的 `mode=`）的次数/平均/最大耗时，GC16 次数、占比、相邻两次的间隔（推屏次数与秒数，换日志或重启自动断开），`promote to GC16` / `promote DU to GL16` 次数，智能刷新的区域/整屏与原因分布，静置整理次数，阅读器落定方式，面板温度范围。已用本机 turn2/turn6 日志试跑通过。
+
+## 16. 联网下载时的行缓冲欠载 / Line-buffer underrun while downloading
+
+**现象 / Symptom**：在“下载字体”页，每次推屏后日志里偶尔出现 `W read_pico: line queue underrun, pclk back to 12 MHz`（来自 `guard_draw_result`，底下是 epdiy 的 `EPD_DRAW_EMPTY_LINE_QUEUE`）。一旦触发，像素时钟会退回 12 MHz 并整屏重刷，之后一直用 12 MHz。
+
+**读码结论 / From the code**：epdiy 的两个喂线任务 `epd_prep`（每核一个）优先级是 `configMAX_PRIORITIES - 1`，下载任务 `fontdl`（优先级 4）抢不过它们，所以不是 CPU 调度。FULL 档一行 16 µs、预填 32 行，只有约 0.5 ms 的余量；能把喂线拖过 0.5 ms 的是内存带宽和中断：TLS 解密、SD 写入（DMA 读 PSRAM）和 Wi-Fi 接收中断同时在跑，而推屏期间喂线任务读的帧缓冲也在 PSRAM。字体商店页又每 1.5 s、每 2% 就重画一次，约 0.4 s 的推屏占了近一半时间，所以撞上的概率很高。冒烟测试里查到的另一类来源（堆诊断遍历任务表、调试控制台往 USB 串口写长行）已在 0.13.1 修掉。
+The two epdiy feed tasks run at the maximum priority on both cores, so the download task cannot preempt them: this is memory bandwidth and interrupt latency, not scheduling. The FULL profile has about 0.5 ms of slack (32 prefilled lines at 16 us); TLS decryption, SD writes (DMA from PSRAM) and the Wi-Fi receive interrupts running at the same time can eat it, and the frame buffer the feed reads is in PSRAM too. The font store also redrew every 1.5 s / 2 %, so pushes (about 0.4 s each) covered nearly half the time.
+
+**缓解 / Mitigation**（代码已改，**还没在真机上验证**）：
+1. `main/ajie_net.c` 的 `ajie_https_download`：每次读之前，如果屏幕正在推送（`display_push_busy()`）就等，最多 1.5 s；TCP 窗口会挡住发送方，不丢数据。所有联网下载（字体商店、固件更新、词书）都受益。
+2. 字体商店页进度重画从“每 2% 且 1.5 s”改成“每 5% 且 4 s”，推屏次数大约少到四分之一。
+3. 备选（没做，需要真机试）：把 FULL 档预填行数从 32 提到 40~48，余量从 0.5 ms 提到 0.64~0.77 ms；`read_pico_epd_timing.c` 的 `epd_lcd_set_prefill_lines`。
+Fixes: the download loop waits (at most 1.5 s) while a panel push is running, and the font store redraws on 5 % steps at most every 4 s. Not verified on the device yet. A fallback to try on hardware: raise the FULL-profile prefill from 32 to 40-48 lines.
+
+**验证方法 / How to verify**：板子连 USB、连 Wi-Fi，应用 → 字体商店下载一个大字体，同时录日志：`python3 tools/display_log_report.py` 或直接 grep `underrun`，应该不再出现 `line queue underrun`，下载耗时变化不大。

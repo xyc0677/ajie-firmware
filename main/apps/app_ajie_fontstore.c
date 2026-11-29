@@ -371,10 +371,11 @@ static app_redraw_t store_tick(app_ctx_t* ctx) {
         s_view = V_LIST;
         return APP_REDRAW_FULL;
     }
-    // 墨水屏刷新慢：进度每变 2% 且隔 1.5 秒才重画。/ E-ink is slow: redraw on 2% steps at most every 1.5 s.
+    // 墨水屏刷新慢，每次推屏约 0.4 s 还会拖慢下载：进度每变 5% 且隔 4 秒才重画。
+    // E-ink is slow and every push (about 0.4 s) also slows the download: redraw on 5% steps at most every 4 s.
     uint64_t total = s_total ? s_total : k_fonts[s_sel].size;
     int pct = total ? (int)(s_done * 100 / total) : 0;
-    if (pct - s_drawn_pct >= 2 && ctx->now_ms - s_drawn_ms >= 1500 && !(ctx->touch && ctx->touch->touched)) {
+    if (pct - s_drawn_pct >= 5 && ctx->now_ms - s_drawn_ms >= 4000 && !(ctx->touch && ctx->touch->touched)) {
         s_drawn_ms = ctx->now_ms;
         return APP_REDRAW_PAGE;
     }

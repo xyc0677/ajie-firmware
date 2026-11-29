@@ -35,8 +35,13 @@ static uint8_t s_ov_bg, s_ov_pos, s_ov_pick;  ///< 透明图片：背景/位置/
 static uint16_t s_ov_idx;                     ///< 透明图片顺序下标 / Transparent picture order index
 static uint8_t s_shelf_view;     ///< 书架视图 / Shelf view
 static uint8_t s_pwr_turn = 1;
+static uint8_t s_ime_zh;  ///< 屏幕键盘上次用的是中文（拼音）模式 / The on-screen keyboard was last in Chinese (pinyin) mode
+static uint8_t s_rename_title;  ///< 传书后按书名改名（默认关）/ Rename uploads from the book title (off by default)
 static uint8_t s_touch_catch = 0;  ///< 刷屏时补发点按（实验，默认关）/ replay taps made during a push (experiment, off)
 static uint8_t s_smart_refresh = 1;  ///< 智能刷新（按内容选刷法与区域，默认开）/ smart present (default on)
+static uint8_t s_gen_cover = 1;     ///< 无封面的书生成封面（默认开）/ generate covers for books without one (default on)
+static uint8_t s_notes_dav = 0;     ///< 笔记导出后推送到 WebDAV（默认关）/ push exported notes to WebDAV (off)
+static char s_notes_hook[160];      ///< 笔记 Webhook 地址（空 = 关）/ notes webhook URL (empty = off)
 static uint8_t s_idle_settle = 0;    ///< 静置整理（默认关）/ idle settle (default off)
 static uint8_t s_img_dither = 0;   ///< 图片抖动 0 Bayer4 1 Bayer8 2 蓝噪声 / Image dither
 static uint8_t s_img_gamma = 1;    ///< 图片灰阶曲线档 / Image gray curve step
@@ -44,6 +49,7 @@ static uint8_t s_img_levels = 1;   ///< 图片自动色阶 / Image auto levels
 static uint8_t s_deghost = 0;   ///< 去残影 0 关 1 墨迹附近 2 整屏 / Deghost 0 off 1 near ink 2 whole
 static uint8_t s_night;          ///< 夜间模式（全局反色）/ Night mode (global invert)   ///< 阅读时电源键翻页 / Power key turns pages while reading
 static char s_shelf_dir[96];     ///< 指定的书架目录（空 = 无）/ Custom shelf folder (empty = none)
+static char s_dev_name[AJ_DEVICE_NAME_BYTES] = AJ_DEVICE_NAME_DEFAULT;  ///< 设备名称（品牌位置显示）/ Device name shown in the brand spots
 // 首页默认（schema 2 起）：只有“在读”卡；小组件由用户在“首页卡片组”里自己加。老用户没明确设置过的按老缺省固定（见 migrate_user）。
 // Home default (from schema 2): the reading card only; widgets are added by the user in "Home card deck". Old users who never
 // chose keep the old default (see migrate_user).
@@ -166,6 +172,36 @@ static void load_user(void) {
     nvs_close(h);
 }
 
+
+/* ---- 设备名称 / Device name ---- */
+// UTF-8 一个字符占几个字节（坏字节按 1 个）。/ Bytes of one UTF-8 character (a stray byte counts as 1).
+static size_t dev_utf8_len(unsigned char c) {
+    return c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+}
+
+// 清理名称：去控制字符和首尾空格，最多 AJ_DEVICE_NAME_CHARS 个字符、不超过 cap-1 字节，坏 UTF-8 整个丢掉。
+// Clean a name: drop control characters and surrounding spaces, keep at most AJ_DEVICE_NAME_CHARS characters and cap-1 bytes, drop invalid UTF-8.
+static void dev_name_clean(const char* in, char* out, size_t cap) {
+    out[0] = 0;
+    if (!in || cap < 2) return;
+    size_t o = 0;
+    int chars = 0;
+    bool lead = true;
+    for (const unsigned char* p = (const unsigned char*)in; *p && chars < AJ_DEVICE_NAME_CHARS;) {
+        const size_t n = dev_utf8_len(*p);
+        size_t k = 1;
+        while (k < n && (p[k] & 0xC0) == 0x80) k++;
+        if (k < n || (n == 1 && *p >= 0x80)) { p++; continue; }              // 坏序列 / invalid sequence
+        if (n == 1 && (*p < 0x20 || *p == 0x7F)) { p++; continue; }          // 控制字符 / control character
+        if (n == 1 && *p == ' ' && lead) { p++; continue; }
+        if (o + n >= cap) break;
+        memcpy(out + o, p, n);
+        o += n; p += n; chars++; lead = false;
+    }
+    while (o && out[o - 1] == ' ') o--;
+    out[o] = 0;
+}
+
 void ajie_prefs_init(void) {
     load_user();
     {
@@ -194,22 +230,40 @@ void ajie_prefs_init(void) {
     if (nvs_get_u8(h, "oanim2", &v) == ESP_OK) s_open_anim = v ? 1 : 0;
     if (nvs_get_u8(h, "kturn", &v) == ESP_OK) s_key_turn = v ? 1 : 0;
     if (nvs_get_u8(h, "frmode", &v) == ESP_OK && v < 3) s_frame_mode = v;
-    if (nvs_get_u8(h, "frstyle", &v) == ESP_OK && v < 2) s_frame_style = v;
+    if (nvs_get_u8(h, "frstyle", &v) == ESP_OK && v < 3) s_frame_style = v;
     { uint16_t w; if (nvs_get_u16(h, "fridx", &w) == ESP_OK) s_frame_idx = w; }
     if (nvs_get_u8(h, "ovbg", &v) == ESP_OK && v < 2) s_ov_bg = v;
     if (nvs_get_u8(h, "ovpos", &v) == ESP_OK && v < 3) s_ov_pos = v;
     if (nvs_get_u8(h, "ovpick", &v) == ESP_OK && v < 2) s_ov_pick = v;
     { uint16_t w; if (nvs_get_u16(h, "ovidx", &w) == ESP_OK) s_ov_idx = w; }
     if (nvs_get_u8(h, "pwrturn", &v) == ESP_OK) s_pwr_turn = v ? 1 : 0;
+    if (nvs_get_u8(h, "imezh", &v) == ESP_OK) s_ime_zh = v ? 1 : 0;
+    if (nvs_get_u8(h, "rnttl", &v) == ESP_OK) s_rename_title = v ? 1 : 0;
     if (nvs_get_u8(h, "tcatch", &v) == ESP_OK) s_touch_catch = v ? 1 : 0;
     if (nvs_get_u8(h, "smartrf", &v) == ESP_OK) s_smart_refresh = v ? 1 : 0;
     if (nvs_get_u8(h, "settle", &v) == ESP_OK) s_idle_settle = v ? 1 : 0;
+    if (nvs_get_u8(h, "gencov", &v) == ESP_OK) s_gen_cover = v ? 1 : 0;
+    if (nvs_get_u8(h, "ndav", &v) == ESP_OK) s_notes_dav = v ? 1 : 0;
+    {
+        size_t sn = sizeof(s_notes_hook) - 1;
+        if (nvs_get_blob(h, "nhook", s_notes_hook, &sn) != ESP_OK) sn = 0;
+        s_notes_hook[sn < sizeof(s_notes_hook) ? sn : sizeof(s_notes_hook) - 1] = 0;
+    }
     if (nvs_get_u8(h, "imgdth", &v) == ESP_OK && v < 3) s_img_dither = v;
     if (nvs_get_u8(h, "imggam", &v) == ESP_OK && v < 5) s_img_gamma = v;
     if (nvs_get_u8(h, "imglvl", &v) == ESP_OK) s_img_levels = v ? 1 : 0;
     if (nvs_get_u8(h, "night", &v) == ESP_OK) s_night = v ? 1 : 0;
     if (nvs_get_u8(h, "deghost", &v) == ESP_OK && v < 3) s_deghost = v;
     if (nvs_get_u8(h, "shview", &v) == ESP_OK && v < 3) s_shelf_view = v;
+    {
+        char raw[AJ_DEVICE_NAME_BYTES];
+        size_t dn = sizeof(raw) - 1;
+        if (nvs_get_blob(h, "devname", raw, &dn) == ESP_OK && dn > 0) {
+            raw[dn] = 0;
+            dev_name_clean(raw, s_dev_name, sizeof(s_dev_name));
+            if (!s_dev_name[0]) snprintf(s_dev_name, sizeof(s_dev_name), "%s", AJ_DEVICE_NAME_DEFAULT);
+        }
+    }
     {
         size_t sn = sizeof(s_shelf_dir) - 1;
         if (nvs_get_blob(h, "shelfdir", s_shelf_dir, &sn) != ESP_OK) sn = 0;
@@ -358,11 +412,17 @@ void ajie_prefs_reset(void) {
     s_frame_mode = 0; s_frame_style = 0; s_frame_idx = 0;
     s_ov_bg = 0; s_ov_pos = 0; s_ov_pick = 0; s_ov_idx = 0;
     s_pwr_turn = 1;
+    s_ime_zh = 0;
+    s_rename_title = 0;
     s_touch_catch = 0;
     s_smart_refresh = 1;
     s_idle_settle = 0;
+    s_gen_cover = 1;
+    s_notes_dav = 0;
+    s_notes_hook[0] = 0;
     s_shelf_view = 0;
     s_shelf_dir[0] = 0;
+    snprintf(s_dev_name, sizeof(s_dev_name), "%s", AJ_DEVICE_NAME_DEFAULT);
     s_lean = 0;
     s_home = HOME_WIDGET_DEFAULT;
     s_home_cards = HOME_CARDS_DEFAULT;
@@ -413,12 +473,87 @@ void ajie_prefs_set_img_levels(bool on) { s_img_levels = on ? 1 : 0; book_image_
 void ajie_prefs_apply_image(void) { aj_set_img_dither(s_img_dither); aj_set_img_gamma(s_img_gamma); book_image_set_autolevel(s_img_levels); }
 bool ajie_prefs_smart_refresh(void) { return s_smart_refresh != 0; }
 void ajie_prefs_set_smart_refresh(bool on) { s_smart_refresh = on ? 1 : 0; put("smartrf", s_smart_refresh); }
+bool ajie_prefs_gen_cover(void) { return s_gen_cover != 0; }
+void ajie_prefs_set_gen_cover(bool on) { s_gen_cover = on ? 1 : 0; put("gencov", s_gen_cover); }
+bool ajie_prefs_notes_dav(void) { return s_notes_dav != 0; }
+void ajie_prefs_set_notes_dav(bool on) { s_notes_dav = on ? 1 : 0; put("ndav", s_notes_dav); }
+const char* ajie_prefs_notes_hook(void) { return s_notes_hook; }
+void ajie_prefs_set_notes_hook(const char* url) {
+    if (url && strlen(url) >= sizeof(s_notes_hook)) return;
+    snprintf(s_notes_hook, sizeof(s_notes_hook), "%s", url ? url : "");
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    if (s_notes_hook[0]) nvs_set_blob(h, "nhook", s_notes_hook, strlen(s_notes_hook));
+    else nvs_erase_key(h, "nhook");
+    nvs_commit(h);
+    nvs_close(h);
+}
 bool ajie_prefs_idle_settle(void) { return s_idle_settle != 0; }
 void ajie_prefs_set_idle_settle(bool on) { s_idle_settle = on ? 1 : 0; put("settle", s_idle_settle); }
 bool ajie_prefs_touch_catch(void) { return s_touch_catch != 0; }
 void ajie_prefs_set_touch_catch(bool on) { s_touch_catch = on ? 1 : 0; put("tcatch", s_touch_catch); }
+bool ajie_prefs_ime_zh(void) { return s_ime_zh != 0; }
+void ajie_prefs_set_ime_zh(bool on) { if ((s_ime_zh != 0) != on) { s_ime_zh = on ? 1 : 0; put("imezh", s_ime_zh); } }
 bool ajie_prefs_pwr_turn(void) { return s_pwr_turn != 0; }
 void ajie_prefs_set_pwr_turn(bool on) { s_pwr_turn = on ? 1 : 0; put("pwrturn", s_pwr_turn); }
+bool ajie_prefs_rename_by_title(void) { return s_rename_title != 0; }
+void ajie_prefs_set_rename_by_title(bool on) { s_rename_title = on ? 1 : 0; put("rnttl", s_rename_title); }
+const char* ajie_prefs_device_name(void) { return s_dev_name; }
+void ajie_prefs_set_device_name(const char* name) {
+    char clean[AJ_DEVICE_NAME_BYTES];
+    dev_name_clean(name, clean, sizeof(clean));
+    nvs_handle_t h;
+    if (!clean[0]) {
+        snprintf(s_dev_name, sizeof(s_dev_name), "%s", AJ_DEVICE_NAME_DEFAULT);
+        if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "devname"); nvs_commit(h); nvs_close(h); }
+        return;
+    }
+    snprintf(s_dev_name, sizeof(s_dev_name), "%s", clean);
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "devname", s_dev_name, strlen(s_dev_name));
+    nvs_commit(h);
+    nvs_close(h);
+}
+void ajie_prefs_device_initials(char* out, size_t cap) {
+    if (!out || cap < 2) return;
+    size_t o = 0;
+    const unsigned char* p = (const unsigned char*)s_dev_name;
+    if (*p && *p < 0x80) {
+        // 拉丁：前两个字母或数字，大写。/ Latin: the first two letters or digits, upper case.
+        for (int c = 0; *p && c < 2 && o + 1 < cap; p++) {
+            if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')) {
+                out[o++] = (*p >= 'a' && *p <= 'z') ? (char)(*p - 32) : (char)*p;
+                c++;
+            }
+        }
+    } else {
+        // 汉字等：前两个字符。/ CJK and others: the first two characters.
+        for (int c = 0; *p && c < 2; c++) {
+            const size_t n = dev_utf8_len(*p);
+            if (o + n + 1 > cap) break;
+            memcpy(out + o, p, n);
+            o += n; p += n;
+        }
+    }
+    if (!o) { snprintf(out, cap, "AJ"); return; }
+    out[o] = 0;
+}
+void ajie_prefs_brand(char* out, size_t cap, const char* text) {
+    if (!out || !cap) return;
+    out[0] = 0;
+    if (!text) return;
+    size_t o = 0;
+    const size_t nl = strlen(s_dev_name);
+    for (const char* p = text; *p && o + 1 < cap;) {
+        if (!strncmp(p, AJ_DEVICE_NAME_DEFAULT, 4)) {
+            size_t n = nl;
+            if (o + n + 1 > cap) n = cap - 1 - o;
+            memcpy(out + o, s_dev_name, n);
+            o += n; p += 4;
+        } else out[o++] = *p++;
+    }
+    out[o] = 0;
+}
 const char* ajie_prefs_shelf_dir(void) { return s_shelf_dir; }
 void ajie_prefs_set_shelf_dir(const char* dir) {
     if (dir && strlen(dir) >= sizeof(s_shelf_dir)) return;
@@ -433,7 +568,7 @@ void ajie_prefs_set_shelf_dir(const char* dir) {
 int ajie_prefs_frame_mode(void) { return s_frame_mode; }
 void ajie_prefs_set_frame_mode(int v) { if (v >= 0 && v < 3) { s_frame_mode = (uint8_t)v; put("frmode", s_frame_mode); } }
 int ajie_prefs_frame_style(void) { return s_frame_style; }
-void ajie_prefs_set_frame_style(int v) { if (v >= 0 && v < 2) { s_frame_style = (uint8_t)v; put("frstyle", s_frame_style); } }
+void ajie_prefs_set_frame_style(int v) { if (v >= 0 && v < 3) { s_frame_style = (uint8_t)v; put("frstyle", s_frame_style); } }
 int ajie_prefs_frame_index(void) { return s_frame_idx; }
 void ajie_prefs_set_frame_index(int v) {
     if (v < 0 || v > 65535 || v == s_frame_idx) return;

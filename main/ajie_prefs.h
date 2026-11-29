@@ -110,7 +110,7 @@ bool ajie_prefs_open_anim(void);
 void ajie_prefs_set_open_anim(bool on);
 /// 阅读时三个键用来翻页（关掉则阅读时也是返回 / 首页 / 面板）。/ Keys turn pages while reading.
 /// 阅读时电源键翻页：单击下一页、双击上一页、长按电源菜单。/ Power key turns pages while reading: 1 click next, 2 clicks previous, hold = power menu.
-/// 图片锁屏：换图方式 0 随机 1 顺序 2 固定；样式 0 铺满 1 叠加时钟日期；顺序/固定用的下标。
+/// 图片锁屏：换图方式 0 随机 1 顺序 2 固定；样式 0 铺满 1 叠加日期和时间 2 叠加仅日期；顺序/固定用的下标。
 /// Picture lock: pick mode 0 random 1 in order 2 fixed; style 0 full 1 clock overlay; the index for order/fixed.
 int ajie_prefs_frame_mode(void);
 void ajie_prefs_set_frame_mode(int v);
@@ -147,15 +147,42 @@ void ajie_prefs_apply_image(void);
 bool ajie_prefs_smart_refresh(void);
 void ajie_prefs_set_smart_refresh(bool on);
 /// 静置整理：页面静止约 45 s 后做一次不闪的整屏 GL16，收回灰度漂移（默认关；阅读中、夜间不做）。/ Idle settle: after ~45 s of stillness one flash-free whole-screen GL16 pulls back drift (default off; not while reading or in night mode).
+/// 无封面的书按书名生成封面（默认开）。 / Generate a cover for books without one (default on).
+bool ajie_prefs_gen_cover(void);
+void ajie_prefs_set_gen_cover(bool on);
+/// 阅读笔记导出后推送到 WebDAV / Webhook（默认全关）。 / Push exported notes to WebDAV / a webhook (all off by default).
+bool ajie_prefs_notes_dav(void);
+void ajie_prefs_set_notes_dav(bool on);
+const char* ajie_prefs_notes_hook(void);
+void ajie_prefs_set_notes_hook(const char* url);
 bool ajie_prefs_idle_settle(void);
 void ajie_prefs_set_idle_settle(bool on);
 /// 刷屏期间的点按补发（实验项，默认关）。/ Replay taps made during a push (experiment, off by default).
 bool ajie_prefs_touch_catch(void);
 void ajie_prefs_set_touch_catch(bool on);
+/// 屏幕键盘的中/英模式（拼音输入），记住上次用的。/ The on-screen keyboard's Chinese (pinyin) / English mode, remembered.
+bool ajie_prefs_ime_zh(void);
+void ajie_prefs_set_ime_zh(bool on);
 bool ajie_prefs_pwr_turn(void);
 void ajie_prefs_set_pwr_turn(bool on);
+/// 传书后按书里的书名和作者给文件改名（默认关）。/ Rename uploaded books from their title and author (off by default).
+bool ajie_prefs_rename_by_title(void);
+void ajie_prefs_set_rename_by_title(bool on);
 /// 指定的书架目录（绝对路径，空 = 未指定）；书库会把它当作额外的书目录扫描。
 /// / Custom shelf folder (absolute path, empty = none); the library scans it as an extra book root.
+/// 设备名称：显示在设置名字卡、开机画面、关于页、屏保署名等品牌位置，默认 "AJie"，最多 16 个字符（UTF-8 按字符计）；
+/// 空串回到默认。技术标识（热点名、日志、命名空间）不变。
+/// Device name shown in the brand spots (settings card, splash, About, screensaver captions): default "AJie", at most 16
+/// characters (UTF-8 counted by character); an empty string restores the default. Technical identifiers do not change.
+#define AJ_DEVICE_NAME_DEFAULT "AJie"
+#define AJ_DEVICE_NAME_CHARS 16
+#define AJ_DEVICE_NAME_BYTES 64
+const char* ajie_prefs_device_name(void);
+void ajie_prefs_set_device_name(const char* name);
+/// 头像字母：拉丁取前两个字母大写，汉字取前两个字。/ Avatar letters: first two Latin letters upper-cased, or the first two CJK characters.
+void ajie_prefs_device_initials(char* out, size_t cap);
+/// 把 text 里的 "AJie" 换成设备名称（给带品牌名的整句用，如“欢迎使用 AJie”）。/ Replace "AJie" in text by the device name (for whole sentences such as "Welcome to AJie").
+void ajie_prefs_brand(char* out, size_t cap, const char* text);
 const char* ajie_prefs_shelf_dir(void);
 void ajie_prefs_set_shelf_dir(const char* dir);
 bool ajie_prefs_key_turn(void);

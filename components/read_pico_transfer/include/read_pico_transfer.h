@@ -72,6 +72,14 @@ typedef struct read_pico_transfer_hooks_s {
     /// (NULL = 404); set receives a JSON body (up to TRANSFER_EXT_BODY_MAX bytes, in PSRAM); NOT_FOUND = unknown name.
     char *(*ext_get)(const char *name, void *ctx);
     esp_err_t (*ext_set)(const char *name, const char *json, size_t len, void *ctx);
+    /// AJie：多本书的 ZIP 压缩包导入：把 zip_path 里支持的图书逐个解到 dest_dir，返回导入本数（≥0）或负数错误；report 写一句人话。
+    /// 在 HTTP 任务里调用，可能耗时几十秒；可为 NULL（此时 .zip 上传被拒）。
+    /// AJie: import a multi-book ZIP: extract each supported book from zip_path into dest_dir; returns the number imported (>=0)
+    /// or a negative error; report gets a human sentence. Called from the HTTP task and may take tens of seconds; NULL rejects .zip uploads.
+    int (*book_import_zip)(const char *zip_path, const char *dest_dir, char *report, size_t report_cap, void *ctx);
+    /// AJie：一本书上传完成后调用（可选）。返回 true 表示按书名改过名，new_name 是新的文件名（不含目录）。可为 NULL。
+    /// AJie: called after a book upload (optional). True means it was renamed from its metadata; new_name is the new base name.
+    bool (*book_post_upload)(const char *path, char *new_name, size_t cap, void *ctx);
 } read_pico_transfer_hooks_t;
 
 typedef struct {

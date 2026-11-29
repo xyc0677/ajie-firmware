@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_prefs.h"
 #include "ajie_common.h"
 #include "ajie_i18n.h"
 #include "ajie_ui.h"
@@ -157,7 +158,10 @@ static void ob_render(app_ctx_t* ctx, uint8_t* fb) {
         aj_text_right_t(fb, AJ_W - AJ_MARGIN, AJ_STATUS_H + 40, AJ_PX_SMALL, "跳过", true, AJ_T_INK, 15);
         s_skip = (EpdRect){ AJ_W - AJ_MARGIN - sw - 40, AJ_STATUS_H + 10, sw + 80, 90 };
     }
-    aj_text_t(fb, AJ_MARGIN, AJ_STATUS_H + 100, AJ_PX_H1, k_title[s_step], true, AJ_T_INK, 15);
+    char tt[96];
+    ajie_prefs_brand(tt, sizeof(tt), aj_tr(k_title[s_step]));  // “欢迎使用 AJie”里的名字换成设备名称 / the name in "Welcome to AJie" becomes the device name
+    const int tpx = aj_fit_px(tt, AJ_PX_H1, 30, AJ_W - 2 * AJ_MARGIN, true);
+    aj_text_t(fb, AJ_MARGIN, AJ_STATUS_H + 100 + (AJ_PX_H1 - tpx) / 2, tpx, tt, true, AJ_T_INK, 15);
     draw_illustration(fb, s_step);
     int y = ILLU_Y + ILLU_H + 40;
     for (int i = 0; i < 4 && k_body[s_step][i]; i++)

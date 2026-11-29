@@ -20,7 +20,7 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializer
     main/ui/ajie_widgets.c main/ajie_prefs.c main/ui/ajie_widgets_extra.c main/ajie_lunar.c main/ajie_countdown.c \
     main/ui/ajie_almanac_face.c main/ui/ajie_sloppy.c -DAJ_SAVER_PHOTO_DIR="\"$OUT/screensaver\"" \
     managed_components/espressif__cjson/cJSON/cJSON.c main/apps/app_ajie_weather.c main/ajie_weather.c \
-    tools/ajie_preview/poems_blob.c main/ajie_i18n.c \
+    tools/ajie_preview/poems_blob.c main/ajie_i18n.c ${PREVIEW_EXTRA:-} \
     -o "$OUT/preview" -lm -lz
 "$OUT/preview" main/assets/builtin.ttf "$OUT"
 PY=${PYTHON:-python3}

@@ -16,18 +16,23 @@
 #include "ajie_focus.h"
 #include "ajie_todo.h"
 #include "ajie_highlights.h"
+#include "ajie_library.h"
+#include "ajie_notes_export.h"
 #include "ajie_backup.h"
 #include "ajie_ha.h"
 #include "ajie_life.h"
 #include "ajie_shelves.h"
+#include "ajie_book_import.h"
 #include "ajie_prefs.h"
 #include "ajie_reliability.h"
+#include "ajie_ui.h"
 #include "ajie_update.h"
 #include "ajie_session.h"
 #include "ajie_stats.h"
 #include "ajie_sysx.h"
 #include "ajie_subs.h"
 #include "ajie_theme.h"
+#include "ajie_year.h"
 #include "ajie_user.h"
 #include "ajie_sync_cfg.h"
 #include "ajie_info_cfg.h"
@@ -67,6 +72,13 @@ static char* settings_get(void* ctx) {
     cJSON* a = cJSON_AddArrayToObject(root, "items");
     static const int v3[] = { 0, 1, 2 }, vs[] = { 2, 5, 10, 30, 0 };
     const char* clock[] = { ajie_clock_style_name(0), ajie_clock_style_name(1), ajie_clock_style_name(2) };
+    {
+        // 设备名称：设置页名字卡、开机画面、关于页、屏保署名等品牌位置显示它，留空恢复默认。
+        // Device name: shown on the settings card, splash, About and screensaver captions; empty restores the default.
+        cJSON* dn = item(a, "device_name", "设备名称", "显示", "text");
+        cJSON_AddStringToObject(dn, "value", ajie_prefs_device_name());
+        cJSON_AddStringToObject(dn, "placeholder", "最多 16 个字，留空恢复默认");
+    }
     options(item(a, "clock", "时钟样式", "显示", "enum"), ajie_prefs_clock_style(), 3, v3, clock);
     {
         // 时区：AJ_TZ_AUTO 表示跟随天气城市。/ Time zone: AJ_TZ_AUTO follows the weather city.
@@ -127,6 +139,14 @@ static char* settings_get(void* ctx) {
     cJSON_AddBoolToObject(item(a, "pickup", "拿起唤醒", "电源", "bool"), "value", app_settings_pickup_wake());
     cJSON_AddBoolToObject(item(a, "lowbat", "低电量省电", "电源", "bool"), "value", ajie_rel_lowbat_saver());
     cJSON_AddBoolToObject(item(a, "auto_time", "联网自动对时", "网络", "bool"), "value", ajie_prefs_auto_time());
+    cJSON_AddBoolToObject(item(a, "rename_by_title", "传书后按书名改名", "传书", "bool"), "value", ajie_prefs_rename_by_title());
+    cJSON_AddBoolToObject(item(a, "gen_cover", "没有封面的书自动生成封面", "阅读", "bool"), "value", ajie_prefs_gen_cover());
+    cJSON_AddBoolToObject(item(a, "notes_dav", "导出笔记后同步到 WebDAV", "阅读", "bool"), "value", ajie_prefs_notes_dav());
+    {
+        cJSON* nh = item(a, "notes_hook", "笔记 Webhook 地址", "阅读", "text");
+        cJSON_AddStringToObject(nh, "value", ajie_prefs_notes_hook());
+        cJSON_AddStringToObject(nh, "placeholder", "http(s)://… 留空关闭");
+    }
     cJSON* city = item(a, "weather_city", "城市", "天气", "text");
     cJSON_AddStringToObject(city, "value", ajie_weather_city());
     cJSON_AddStringToObject(city, "placeholder", "例如 杭州");
@@ -183,6 +203,21 @@ static esp_err_t settings_set(const char* json, void* ctx) {
     if (num(root, "pickup", &v)) app_settings_set_pickup_wake(v != 0);
     if (num(root, "lowbat", &v)) ajie_rel_set_lowbat_saver(v != 0);
     if (num(root, "auto_time", &v)) ajie_prefs_set_auto_time(v != 0);
+    if (num(root, "rename_by_title", &v)) ajie_prefs_set_rename_by_title(v != 0);
+    if (num(root, "gen_cover", &v) && (v != 0) != ajie_prefs_gen_cover()) { ajie_prefs_set_gen_cover(v != 0); ajie_library_invalidate(); }
+    if (num(root, "notes_dav", &v)) ajie_prefs_set_notes_dav(v != 0);
+    {
+        cJSON* nh = cJSON_GetObjectItem(root, "notes_hook");
+        if (cJSON_IsString(nh)) {
+            const char* u = nh->valuestring;
+            if (u[0] && (strncmp(u, "http://", 7) && strncmp(u, "https://", 8))) err = ESP_ERR_INVALID_ARG;
+            else if (strlen(u) >= 160) err = ESP_ERR_INVALID_ARG;
+            else ajie_prefs_set_notes_hook(u);
+        }
+    }
+    if (cJSON_IsTrue(cJSON_GetObjectItem(root, "notes_export"))) ajie_notes_job_start(cJSON_IsTrue(cJSON_GetObjectItem(root, "notes_push")));
+    cJSON* devname = cJSON_GetObjectItem(root, "device_name");
+    if (cJSON_IsString(devname)) ajie_prefs_set_device_name(devname->valuestring);
     cJSON* city = cJSON_GetObjectItem(root, "weather_city");
     if (cJSON_IsString(city)) {
         if (ajie_weather_set_city(city->valuestring) != ESP_OK) err = ESP_ERR_INVALID_ARG;
@@ -230,6 +265,41 @@ static char* stats_get(void* ctx) {
     return out;
 }
 
+// 年度阅读报告（只读，/ajie?k=year）：和设备上的报告页同一份数据。网页只在传书页开着时访问，此时主循环不在写统计。
+// Year-in-reading report (read-only, /ajie?k=year): the same data as the on-device page. The web page is only reachable
+// while the transfer page is up, when the main loop is not writing statistics.
+static char* year_json(void) {
+    aj_year_t y;
+    ajie_year_compute(&y);
+    cJSON* o = cJSON_CreateObject();
+    if (!o) return NULL;
+    cJSON_AddBoolToObject(o, "dated", y.dated);
+    cJSON_AddNumberToObject(o, "year", y.year);
+    cJSON_AddNumberToObject(o, "goal", y.goal);
+    cJSON_AddNumberToObject(o, "finished", y.finished);
+    cJSON_AddNumberToObject(o, "total_min", y.total_min);
+    cJSON_AddNumberToObject(o, "read_days", y.read_days);
+    cJSON_AddNumberToObject(o, "best_streak", y.best_streak);
+    cJSON* m = cJSON_AddArrayToObject(o, "month");
+    for (int i = 0; i < 12; i++) cJSON_AddItemToArray(m, cJSON_CreateNumber(y.month_min[i]));
+    cJSON_AddStringToObject(o, "fav_author", y.fav_author);
+    cJSON_AddNumberToObject(o, "fav_author_min", y.fav_author_min);
+    cJSON_AddStringToObject(o, "fav_cat", y.fav_cat);
+    cJSON_AddNumberToObject(o, "fav_cat_min", y.fav_cat_min);
+    cJSON_AddNumberToObject(o, "longest_min", y.longest_min);
+    char d[16] = "";
+    if (y.longest_day >= 0) {
+        int yy, mm, dd;
+        ajie_stats_civil(y.longest_day, &yy, &mm, &dd, NULL);
+        snprintf(d, sizeof(d), "%04d-%02d-%02d", yy, mm, dd);
+    }
+    cJSON_AddStringToObject(o, "longest_day", d);
+    cJSON_AddStringToObject(o, "longest_title", y.longest_title);
+    char* out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    return out;
+}
+
 static char* countdown_get(void* ctx) { (void)ctx; return ajie_countdown_to_json(); }
 static esp_err_t countdown_set(const char* json, void* ctx) { (void)ctx; return ajie_countdown_from_json(json); }
 
@@ -240,9 +310,15 @@ static char* dash_json(void) {
     if (!o) return NULL;
     const esp_app_desc_t* d = esp_app_get_description();
     cJSON_AddStringToObject(o, "ver", d ? d->version : "");
-    int pct = -1;
-    if (read_pico_pmu_ready()) pct = (int)(read_pico_pmu_get()->soc_permille / 10);
+    cJSON_AddStringToObject(o, "name", ajie_prefs_device_name());  // 设备名称，网页标题用 / device name, used for the page title
+    bool chg = false;
+    const int pct = aj_battery_percent(&chg);  // 与屏幕一致：充满 100、放电带迟滞 / same as on screen: 100 when full, hysteresis while discharging
     cJSON_AddNumberToObject(o, "bat", pct);
+    cJSON_AddNumberToObject(o, "bat_mv", aj_battery_mv());
+    cJSON_AddBoolToObject(o, "bat_chg", chg);
+    cJSON_AddBoolToObject(o, "bat_full", aj_battery_full());
+    cJSON_AddNumberToObject(o, "est_min_read", ajie_rel_est_minutes(true));    // -1 = 数据不足 / not enough data
+    cJSON_AddNumberToObject(o, "est_min_idle", ajie_rel_est_minutes(false));
     const int n = ajie_library_scan();
     cJSON_AddNumberToObject(o, "books", n);
     const aj_book_t* r = n > 0 ? ajie_library_recent(0) : NULL;
@@ -316,8 +392,25 @@ static esp_err_t upd_cmd(const char* json) {
 static char* ext_get(const char* name, void* ctx) {
     (void)ctx;
     if (!strcmp(name, "dash")) return dash_json();                // 首页仪表盘 / Dashboard
+    if (!strcmp(name, "year")) return year_json();                // 年度阅读报告 / Year-in-reading report
     if (!strcmp(name, "upd")) return upd_json();                  // 在线更新状态 / Online update state
     if (!strcmp(name, "highlights")) return ajie_hl_export_json();  // 书摘导出 / Highlights export
+    if (!strcmp(name, "notes_md")) return ajie_notes_md_json();     // 每本书的 Markdown 笔记 / Per-book Markdown notes
+    if (!strcmp(name, "notes_job")) {                               // 设备端导出任务状态 / On-device export job state
+        char m[96];
+        aj_notes_result_t r;
+        int st = ajie_notes_job_state(&r, m, sizeof(m));
+        cJSON* o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "state", st);
+        cJSON_AddStringToObject(o, "msg", m);
+        cJSON_AddNumberToObject(o, "books", r.books);
+        cJSON_AddNumberToObject(o, "files", r.files);
+        cJSON_AddNumberToObject(o, "pushed", r.pushed);
+        cJSON_AddNumberToObject(o, "push_failed", r.push_failed);
+        char* out = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        return out;
+    }
     if (!strcmp(name, "todo")) return ajie_todo_to_json();        // 待办 / To-dos
     if (!strcmp(name, "ha_entities")) return ajie_ha_entities_json();  // 家居实体 / Home entities
     if (!strcmp(name, "shelves")) return ajie_shelves_json();     // 书架分类 / Shelf categories
@@ -346,6 +439,13 @@ static esp_err_t ext_set(const char* name, const char* json, size_t len, void* c
     (void)ctx;
     (void)len;
     if (!strcmp(name, "upd_cmd")) return upd_cmd(json);             // 在线更新操作 / Online update commands
+    if (!strcmp(name, "year_goal")) {                               // 年度读书目标：{"goal":12} / Year goal
+        cJSON* r = cJSON_Parse(json);
+        const cJSON* g = r ? cJSON_GetObjectItem(r, "goal") : NULL;
+        const bool ok = cJSON_IsNumber(g) && ajie_stats_set_year_goal((int)g->valuedouble);
+        cJSON_Delete(r);
+        return ok ? ESP_OK : ESP_ERR_INVALID_ARG;
+    }
     if (!strcmp(name, "todo")) return ajie_todo_from_json(json);
     if (!strcmp(name, "ha_entities")) return ajie_ha_entities_set(json);
     if (!strcmp(name, "shelves")) return ajie_shelves_set_json(json);
@@ -369,6 +469,8 @@ static const read_pico_transfer_hooks_t k_hooks = {
     .countdown_set = countdown_set,
     .ext_get = ext_get,
     .ext_set = ext_set,
+    .book_import_zip = ajie_book_import_zip,
+    .book_post_upload = ajie_book_post_upload,
 };
 
 const read_pico_transfer_hooks_t* ajie_web_hooks(void) { return &k_hooks; }

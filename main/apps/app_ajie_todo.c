@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "ajie_todo.h"
+#include "ajie_textinput.h"
 #include "ajie_ui.h"
 #include "app.h"
 #include "ui_gesture.h"
@@ -208,6 +209,14 @@ static void keys_render(uint8_t* fb) {
     aj_button(fb, key_rect(45), "保存", true);
 }
 
+// 输入页回来：保存待办并跳到最后一页。/ Back from the input page: save the item and jump to the last page.
+static void todo_add_done(const char* text, bool ok) {
+    if (!ok || !text || !text[0]) return;
+    ajie_todo_reload();
+    if (ajie_todo_add(text)) { ajie_toast_set("已添加"); s_page = pages() - 1; }
+    else ajie_toast_set("保存失败（待办已满，或没有 TF 卡）");
+}
+
 static app_redraw_t keys_tap(app_ctx_t* ctx, int x, int y) {
     (void)ctx;
     int id = -1;
@@ -285,12 +294,10 @@ static app_redraw_t todo_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
         return APP_REDRAW_PAGE;
     }
     if (s_sel >= 0) { s_sel = -1; return APP_REDRAW_PAGE; }
-    if (ui_rect_hit(s_hit_add, x, y)) {
-        s_text[0] = 0;
-        s_kb_mode = 0;
-        s_view = V_KEYS;
+    if (ui_rect_hit(s_hit_add, x, y)) {  // 共用输入页：支持拼音输入中文。/ The shared input page: pinyin input for Chinese.
         s_confirm_clear = false;
-        return APP_REDRAW_PAGE;
+        ajie_textinput_open(ctx, "新增待办", "输入待办内容", "", 40, AJ_TODO_TEXT - 1, false, todo_add_done);
+        return APP_REDRAW_NONE;
     }
     if (ui_rect_hit(s_hit_clear, x, y)) {
         if (!s_confirm_clear) { s_confirm_clear = true; return APP_REDRAW_PAGE; }

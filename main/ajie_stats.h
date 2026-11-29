@@ -130,6 +130,20 @@ int ajie_stats_book_eta_min(const aj_book_stat_t* b);
 /// Visit sessions in [day_from, day_to] (card log plus entries not yet on the card); returns the count. Reads files.
 int ajie_stats_sessions_scan(int32_t day_from, int32_t day_to, void (*cb)(const aj_session_t* s, void* user), void* user);
 
+/* ---- 年度读书目标与逐书曲线 / Year goal and per-book curve ---- */
+
+/// 年度读书目标（本数），默认 12。/ Reading goal for the year in books, default 12.
+int ajie_stats_year_goal(void);
+/// 1..99。/ 1..99.
+bool ajie_stats_set_year_goal(int n);
+/// 在 6/12/24/36/52 之间轮换。/ Cycle through 6/12/24/36/52.
+void ajie_stats_cycle_year_goal(void);
+/// 这本书最近 days（≤64）天里每天读的分钟，out[0] 最早、out[days-1] 今天；返回合计分钟，未对时返回 -1。读日志文件。
+/// Minutes per day of this book over the last `days` (<= 64) days, out[0] oldest, out[days-1] today; the total, or -1 when undated. Reads the log file.
+int ajie_stats_book_days(uint32_t hash, int days, uint16_t* out);
+/// 读完日落在 year 里的书本数（逐书记录）；未对时返回 -1。/ Books finished in `year` (per-book records); -1 when undated.
+int ajie_stats_year_finished(int year);
+
 /* ---- 页面之间传参 / Passing a selection between pages ---- */
 
 void ajie_stats_set_focus_book(uint32_t hash);

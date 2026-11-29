@@ -17,12 +17,18 @@ TESTS=(
   run_ajie_info_host_test.sh
   run_ajie_library_host_test.sh
   run_ajie_nvs_guard_host_test.sh
+  run_transfer_name_host_test.sh
+  run_book_import_host_test.sh
   run_ajie_lunar_host_test.sh
+  run_ajie_notes_md_host_test.sh
+  run_ajie_cover_gen_host_test.sh
   run_ajie_overlay_host_test.sh
   run_ajie_stats_host_test.sh
+  run_ajie_shelves_host_test.sh
   run_ajie_subs_host_test.sh
   run_ajie_update_host_test.sh
   run_ajie_i18n_host_test.sh
+  run_ajie_ime_host_test.sh
   run_ajie_ui_fast_host_test.sh
   run_book_host_tests.sh
   run_book_formats_host_test.sh

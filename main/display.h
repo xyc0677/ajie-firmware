@@ -84,6 +84,9 @@ enum EpdDrawError update_display_auto(EpdiyHighlevelState* hl);
 /// AJie 智能刷新（页面级重画用）：按变化量选 DU / GL16、变化小就只推外接矩形，没变化就跳过或整理；allow_du=false 时只用 GL16。
 /// / AJie smart present (page-level repaints): DU or GL16 by what changed, only the bounding box when the change is small, skip or settle when nothing changed; allow_du=false means GL16 only.
 enum EpdDrawError update_display_page_smart(EpdiyHighlevelState* hl, bool allow_du);
+/// AJie 低电量省电：开启后不做借机整屏 GL16 整理与静置整理。/ AJie low-battery lean mode: no opportunistic whole-screen GL16 settle and no idle settle.
+void display_set_lean(bool on);
+bool display_lean(void);
 /// AJie 静置整理：整屏 GL16 + 全屏反推，收回静置后的灰度漂移，不黑闪；夜间模式不做。/ AJie idle settle: whole-screen GL16 with a full far start, pulls back drift without the black flash; no-op in night mode.
 enum EpdDrawError display_settle(EpdiyHighlevelState* hl);
 /// 同上，只推一块区域。/ The same for one area.

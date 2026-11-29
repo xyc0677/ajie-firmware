@@ -39,6 +39,10 @@
 #include "weread.h"
 #include "ajie_common.h"
 #include "ajie_library.h"
+#include "ajie_shelves.h"
+#include "ajie_highlights.h"
+#include "ajie_reliability.h"
+#include "book_image.h"
 
 // 统计模块直接包含，好塞入模拟数据。/ Include stats directly to seed sample data.
 #include "ajie_stats.c"
@@ -326,6 +330,25 @@ aj_cover_state_t ajie_cover_get(int i, uint8_t* out) {
     return AJ_COVER_IMAGE;
 }
 
+// 书摘、护栏、触摸扩边的替身。/ Stand-ins for highlights, the NVS guard and padded hit tests.
+static aj_hl_t s_hl[2] = {
+    { .ch = 3, .pct = 18, .chap = "第二章", .text = "人是为活着本身而活着的，而不是为了活着之外的任何事物所活着。", .note = "" },
+    { .ch = 5, .pct = 37, .chap = "第四章", .text = "生活是属于每个人自己的感受，不属于任何别人的看法。", .note = "记一下" },
+};
+const char* ajie_hl_dir(void) { return "/tmp"; }
+bool ajie_hl_load(const char* p, uint32_t sz, const char* t) { (void)p; (void)sz; (void)t; return true; }
+void ajie_hl_unload(void) {}
+int ajie_hl_count(void) { return 2; }
+const aj_hl_t* ajie_hl_at(int i) { return i >= 0 && i < 2 ? &s_hl[i] : NULL; }
+void ajie_rel_nvs_guard(void) {}
+void book_image_set_autolevel(int on) { (void)on; }
+bool ui_rect_hit_pad(EpdRect r, uint16_t x, uint16_t y) { return ui_rect_hit((EpdRect){ r.x - 8, r.y - 8, r.width + 16, r.height + 16 }, x, y); }
+
+// 年度报告用到的分类与截图替身。/ Shelf and screenshot stand-ins for the year report.
+int ajie_shelves_of(const aj_book_t* b) { return b && (b->path[strlen(b->path) - 6] % 2) ? 0 : 1; }
+bool ajie_shelves_name(int i, char* out, size_t cap) { snprintf(out, cap, "%s", i == 0 ? "文学小说" : "历史传记"); return true; }
+esp_err_t aj_rx_screenshot(const uint8_t* fb, char* out_name, size_t n) { (void)fb; snprintf(out_name, n, "ajie-20261130-100000.bmp"); return ESP_OK; }
+
 /* ---- 输出 / Output ---- */
 
 static void save(const char* dir, const char* name) {
@@ -342,7 +365,7 @@ static void save(const char* dir, const char* name) {
 }
 
 
-extern const app_desc_t app_ajie_stats, app_ajie_stats_book, app_ajie_heatmap, app_ajie_day, app_ajie_stats_more,
+extern const app_desc_t app_ajie_year, app_ajie_stats, app_ajie_stats_book, app_ajie_heatmap, app_ajie_day, app_ajie_stats_more,
     app_ajie_profile, app_ajie_achievements;
 
 static void add_book(int lib, const char* title, int total_min, int sessions, int start, int pct, int first_ago, int last_ago, int32_t t) {
@@ -442,6 +465,18 @@ int main(int argc, char** argv) {
         app_ajie_stats_book.render(&ctx, s_fb); SAVE("21b-book-finished");
         ajie_stats_set_focus_book(s_bk[6].hash);
         app_ajie_stats_book.render(&ctx, s_fb); SAVE("21c-book-nolib");
+        app_ajie_year.on_enter(&ctx);
+        app_ajie_year.render(&ctx, s_fb); SAVE("29-year");
+        s_pmu.time_synced = 0;
+        app_ajie_year.on_enter(&ctx);
+        app_ajie_year.render(&ctx, s_fb); SAVE("29b-year-undated");
+        s_pmu.time_synced = 1;
+        // 书摘页的“阅读曲线”入口。/ The "reading curve" entry on the highlights tab.
+        { ui_gesture_event_t tp = { .type = UI_GESTURE_TAP, .x0 = 60, .y0 = AJ_BODY_TOP + 40 };
+          app_ajie_stats.on_enter(&ctx);
+          tp.x0 = AJ_W - 90; tp.y0 = AJ_BODY_TOP + 10 + 32; app_ajie_stats.on_gesture(&ctx, &tp);
+          app_ajie_stats.render(&ctx, s_fb); SAVE("20c-stats-notes"); 
+          tp.x0 = 100; tp.y0 = AJ_BODY_TOP + 10 + 32; app_ajie_stats.on_gesture(&ctx, &tp); }
         app_ajie_heatmap.on_enter(&ctx);
         app_ajie_heatmap.render(&ctx, s_fb); SAVE("22-heatmap");
         ui_gesture_event_t right = { .type = UI_GESTURE_SWIPE_R };

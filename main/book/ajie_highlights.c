@@ -277,11 +277,14 @@ static const char* jitem(const char* p, aj_hl_t* n) {
         return *p == '}' ? p + 1 : NULL;
     }
 }
-// 解析整份书摘文件；stored_path 用来防哈希碰撞。/ Parse a whole notes file; stored_path guards against hash collisions.
-static bool parse(const char* text, char* stored_path, size_t path_cap, uint32_t* size) {
+// 解析整份书摘文件到调用方给的数组；stored_path 用来防哈希碰撞，title 可空。
+// Parse a whole notes file into caller storage; stored_path guards against hash collisions, title may be NULL.
+static bool parse_into(const char* text, char* stored_path, size_t path_cap, char* title, size_t title_cap, uint32_t* size,
+                       aj_hl_t* list, int* count, int max) {
     const char* p = ws(text);
     if (*p++ != '{') return false;
-    stored_path[0] = 0;
+    if (stored_path && path_cap) stored_path[0] = 0;
+    if (title && title_cap) title[0] = 0;
     for (;;) {
         char key[8];
         p = jstr(p, key, sizeof(key));
@@ -289,7 +292,7 @@ static bool parse(const char* text, char* stored_path, size_t path_cap, uint32_t
         p = ws(p);
         if (*p++ != ':') return false;
         if (!strcmp(key, "path")) p = jstr(p, stored_path, path_cap);
-        else if (!strcmp(key, "title")) p = jstr(p, NULL, 0);
+        else if (!strcmp(key, "title")) p = jstr(p, title, title_cap);
         else if (!strcmp(key, "size")) { unsigned long v = 0; p = jnum(p, &v); *size = (uint32_t)v; }
         else if (!strcmp(key, "items")) {
             p = ws(p);
@@ -300,7 +303,7 @@ static bool parse(const char* text, char* stored_path, size_t path_cap, uint32_t
                 aj_hl_t n;
                 p = jitem(p, &n);
                 if (!p) return false;
-                if (s_count < AJ_HL_MAX && n.len) s_list[s_count++] = n;
+                if (*count < max && n.len) list[(*count)++] = n;
                 p = ws(p);
                 if (*p == ',') { ++p; continue; }
                 if (*p++ != ']') return false;
@@ -312,6 +315,36 @@ static bool parse(const char* text, char* stored_path, size_t path_cap, uint32_t
         if (*p == ',') { ++p; continue; }
         return *p == '}';
     }
+}
+static bool parse(const char* text, char* stored_path, size_t path_cap, uint32_t* size) {
+    return parse_into(text, stored_path, path_cap, NULL, 0, size, s_list, &s_count, AJ_HL_MAX);
+}
+
+// 读任意一本的书摘文件（不动当前装载的那本），笔记导出用。返回条数，失败 -1。
+// Read any book's notes file without touching the loaded one; used by the notes export. Count, or -1 on failure.
+int ajie_hl_read_file(const char* file, aj_hl_t* items, int max, char* path, size_t path_cap, char* title, size_t title_cap,
+                      uint32_t* size) {
+    if (!file || !items || max <= 0) return -1;
+    FILE* f = fopen(file, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len <= 0 || (size_t)len > NOTES_FILE_MAX) { fclose(f); return -1; }
+    char* text = ps_alloc((size_t)len + 1);
+    if (!text) { fclose(f); return -1; }
+    const bool got = fread(text, 1, (size_t)len, f) == (size_t)len;
+    fclose(f);
+    int count = 0;
+    uint32_t sz = 0;
+    bool ok = false;
+    if (got) {
+        text[len] = 0;
+        ok = parse_into(text, path, path_cap, title, title_cap, &sz, items, &count, max);
+    }
+    free(text);
+    if (size) *size = sz;
+    return ok ? count : -1;
 }
 
 static int cmp_note(const void* a, const void* b) {

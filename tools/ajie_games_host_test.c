@@ -425,6 +425,36 @@ static void test(void) {
     CHECK(KEY_H >= 80 && KEY_W >= 80);
     CHECK(sizeof(calc_t) < 1024);
 }
+#elif defined(GAME_DEVNAME)
+/* ======================= 设备名称 / Device name ======================= */
+#include "ajie_prefs.h"
+
+static void test(void) {
+    char ini[16];
+    CHECK_STR(ajie_prefs_device_name(), "AJie");  // 默认 / default
+    ajie_prefs_device_initials(ini, sizeof(ini)); CHECK_STR(ini, "AJ");
+    ajie_prefs_set_device_name("小明的书房");
+    CHECK_STR(ajie_prefs_device_name(), "小明的书房");
+    ajie_prefs_device_initials(ini, sizeof(ini)); CHECK_STR(ini, "小明");
+    ajie_prefs_set_device_name("MyReader");
+    ajie_prefs_device_initials(ini, sizeof(ini)); CHECK_STR(ini, "MY");
+    ajie_prefs_set_device_name("  My Reader  ");      // 首尾空格去掉 / surrounding spaces dropped
+    CHECK_STR(ajie_prefs_device_name(), "My Reader");
+    ajie_prefs_set_device_name("a\tb\nc");              // 控制字符丢掉 / control characters dropped
+    CHECK_STR(ajie_prefs_device_name(), "abc");
+    ajie_prefs_set_device_name("一二三四五六七八九十一二三四五六七八");  // 最多 16 个字符，不在字中间截断 / 16 characters, never cut inside one
+    CHECK_STR(ajie_prefs_device_name(), "一二三四五六七八九十一二三四五六");
+    ajie_prefs_set_device_name("ab\xE4\xB8");            // 残缺 UTF-8 丢掉 / truncated UTF-8 dropped
+    CHECK_STR(ajie_prefs_device_name(), "ab");
+    ajie_prefs_set_device_name("");                    // 空串回到默认 / empty restores the default
+    CHECK_STR(ajie_prefs_device_name(), "AJie");
+    ajie_prefs_set_device_name("小明");
+    char out[64];
+    ajie_prefs_brand(out, sizeof(out), "欢迎使用 AJie");   // 整句里的品牌名换成设备名称 / the brand in a sentence becomes the device name
+    CHECK_STR(out, "欢迎使用 小明");
+    ajie_prefs_brand(out, 8, "欢迎使用 AJie");             // 缓冲不够也不越界 / a small buffer is never overrun
+    CHECK(strlen(out) < 8);
+}
 #endif
 
 int main(void) {

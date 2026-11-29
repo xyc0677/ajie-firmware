@@ -48,6 +48,14 @@ bool ajie_shelves_has_tag(const aj_book_t* b);
 esp_err_t ajie_shelves_set(const aj_book_t* b, int cat);
 /// 新建分类（英文名，[A-Za-z0-9 _-]），已存在返回原下标；失败 -1。/ Create a category; returns its index or -1.
 int ajie_shelves_add(const char* id);
+/// 把分类 vi 往前（dir < 0）或往后挪一位，顺序记到 shelves.json 的 "order"。/ Move category vi one place up (dir < 0) or down; the order is kept in "order" of shelves.json.
+esp_err_t ajie_shelves_move(int vi, int dir);
+/// 改显示名（空串 = 回到 id / 文件夹名）；文件夹分类也能改名。/ Set the display name (empty = back to the id / folder name); folder categories can be renamed too.
+esp_err_t ajie_shelves_rename(int vi, const char* name);
+/// 删除手动分类（连同它的标签）；文件夹分类返回 ESP_ERR_NOT_SUPPORTED。/ Delete a manual category with its tags; folder categories return ESP_ERR_NOT_SUPPORTED.
+esp_err_t ajie_shelves_remove(int vi);
+/// 批量把书库序号 lib_idx[0..n) 的书放进分类 vi（vi < 0 清除手动标签），只写一次文件。/ Put the books lib_idx[0..n) into category vi (vi < 0 clears the manual tags); one file write.
+esp_err_t ajie_shelves_set_many(const int* lib_idx, int n, int vi);
 /// 记住的筛选（AJ_SHELF_ALL / AJ_SHELF_NONE / 下标）。/ Remembered filter.
 int ajie_shelves_filter(void);
 void ajie_shelves_set_filter(int f);

@@ -843,6 +843,7 @@ void app_loop_run(const app_loop_config_t* config) {
         rails_idle_check(ctx.now_ms);
         // AJie 可靠性：OTA 健康确认、崩溃计数清零、coredump 转存、NVS 余量、低电量。
         // AJie reliability: OTA confirmation, crash-counter reset, coredump export, NVS headroom, low battery.
+        ajie_rel_set_reading(current == &app_book);  // 剩余时间估算：读书/待机分开 / time-left estimate: reading vs standby
         switch (ajie_rel_tick(ctx.now_ms, !current->holds_pmu)) {
             case AJ_REL_NOTICE:
                 if (!menu_open && !touch.touched) {
@@ -898,7 +899,7 @@ void app_loop_run(const app_loop_config_t* config) {
         const bool pk_on = !menu_open && current->wants_power_clicks && current->on_power_click && current->wants_power_clicks();
         if (!pk_on) s_pk_count = 0;
         if (read_pico_pmu_ready() && !current->holds_pmu
-            && PMU_POLL_DUE(ctx.now_ms - last_lock_poll_ms, pk_on ? 25 : APP_LOCK_POLL_MS)) {
+            && PMU_POLL_DUE(ctx.now_ms - last_lock_poll_ms, ajie_rel_lean() ? (pk_on ? 60 : 500) : (pk_on ? 25 : APP_LOCK_POLL_MS))) {
             last_lock_poll_ms = ctx.now_ms;
             PMU_GATE_CLEAR();
             read_pico_pmu_set_click_on_down(pk_on);

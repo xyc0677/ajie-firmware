@@ -9,7 +9,7 @@ OUT=${1:-build/ajie-games-host-test}
 mkdir -p "$OUT"
 D=tools/ajie_preview_games
 fail=0
-for g in MINES SOKOBAN WOODFISH CALC; do
+for g in MINES SOKOBAN WOODFISH CALC DEVNAME; do
     rm -f "$OUT/test_$g"
     cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -O1 -g \
         -fsanitize=address,undefined -fno-sanitize-recover=undefined \
