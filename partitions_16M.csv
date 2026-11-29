@@ -1,5 +1,17 @@
-# Name,   Type, SubType, Offset,  Size,     Flags
-nvs,      data, nvs,     0x9000,  0x5000,
-phy_init, data, phy,     0xE000,  0x1000,
-factory,  app,  factory, 0x10000, 0x400000,
-storage,  data, fat,            , 0x500000,
+# Name,   Type, SubType,  Offset,   Size,     Flags
+# 双 OTA：nvs/phy/storage 的偏移和大小与旧的 factory 表完全相同，用户数据不动。
+# Dual OTA: nvs/phy/storage offsets and sizes are identical to the old factory table, so user data survives.
+# 0xD20000 之后原来没用：assets 放资源镜像（内置字体等，tools/mk_assets.py 生成 build/ajie-assets.bin），
+# coredump 留给崩溃转储，nvs_ext 是预留的扩展 NVS（暂不迁移数据）。刷机/网页安装只写 assets，不写也不擦后两个。
+# Everything after 0xD20000 used to be unused: assets holds the assets image (built-in font etc., build/ajie-assets.bin
+# from tools/mk_assets.py), coredump holds crash dumps, nvs_ext is a reserved extra NVS (no data migrated yet).
+# Flashing and the web installer write only assets, never writing or erasing the other two.
+nvs,      data, nvs,      0x9000,   0x5000,
+phy_init, data, phy,      0xE000,   0x1000,
+ota_0,    app,  ota_0,    0x10000,  0x400000,
+storage,  data, fat,      0x410000, 0x500000,
+ota_1,    app,  ota_1,    0x910000, 0x400000,
+otadata,  data, ota,      0xD10000, 0x2000,
+assets,   data, 0x40,     0xD20000, 0x290000,
+coredump, data, coredump, 0xFB0000, 0x10000,
+nvs_ext,  data, nvs,      0xFC0000, 0x30000,

@@ -13,6 +13,7 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -384,15 +385,78 @@ void read_pico_pmu_drain_events(void) {
     }
 }
 
-bool read_pico_pmu_take_key_short(void) {
-    bool lock = false;
+// AJie：长按事件在这里记下，由 read_pico_pmu_take_key_long 取走（电源菜单）。
+// AJie: long presses are latched here and taken by read_pico_pmu_take_key_long (power menu).
+static bool s_key_long;
+
+bool read_pico_pmu_take_key_long(void) {
+    const bool v = s_key_long;
+    s_key_long = false;
+    return v;
+}
+
+static bool s_click_on_down;
+static uint32_t s_click_ts_prev, s_click_ts_last;
+static int s_click_ts_valid;
+int read_pico_pmu_click_gap_ms(void) {
+    return s_click_ts_valid >= 2 ? (int)(s_click_ts_last - s_click_ts_prev) : 1000000;
+}
+void read_pico_pmu_set_click_on_down(bool on) { s_click_on_down = on; }
+
+static uint8_t s_prev_key_state;
+static int64_t s_edge_click_us;
+static uint32_t s_edge_ts_ms;      // 边沿被看到那一刻的 PMU 时钟 / PMU clock when the edge was seen
+static bool s_edge_pending;        // 还在等这次按下对应的 KEY_DOWN 事件 / Still waiting for this press's KEY_DOWN event
+
+int read_pico_pmu_take_key_clicks(void) {
+    int lock = 0;
     for (int i = 0; i < PMU_EVENT_FIFO_DEPTH; i++) {
         if (read_pico_pmu_poll() != ESP_OK) break;
+        // AJie：STATUS 里的按键状态一抬头就算按下，比等事件队列早；之后同一次按下的 KEY_DOWN 事件不再重复计。
+        // A rising key state in STATUS counts at once, ahead of the event queue; the same press's KEY_DOWN is not counted twice.
+        if (s_click_on_down && i == 0) {
+            // 只看 bit0（按下）；key_state 的其它位（如状态 9）不当作新的按下。/ Only bit 0 (pressed); the other bits (e.g. state 9) are not a new press.
+            if ((s_snap.key_state & 1) && !(s_prev_key_state & 1)) {
+                lock++;
+                s_edge_click_us = esp_timer_get_time();
+                s_edge_ts_ms = s_snap.uptime_ms;
+                s_edge_pending = true;
+                s_click_ts_prev = s_click_ts_last;
+                s_click_ts_last = s_snap.uptime_ms;
+                s_click_ts_valid = s_click_ts_valid < 2 ? s_click_ts_valid + 1 : 2;
+                ESP_LOGI(TAG, "key_state edge click state=%u", (unsigned)s_snap.key_state);
+            }
+        }
+        if (i == 0) s_prev_key_state = s_snap.key_state;
         if (!s_snap.event_ok || s_snap.pending_events == 0) break;
         uint8_t type = s_snap.event.type;
         uint16_t id = s_snap.event.event_id;
-        if (type == PMU_EVT_KEY_SHORT) {
-            lock = true;
+        // AJie：按下即算一次点击（翻页要比松手早 ~150 ms），随后的 SHORT 不再重复计。/ A press counts as a click at once (about 150 ms before release); the SHORT that follows is not counted again.
+        // 只有“发生在边沿被看到之前（或同时）”的第一个 KEY_DOWN 才是边沿那次按下的事件；刷屏期间错过边沿的第二次按下，
+        // 它的 KEY_DOWN 时间戳晚于边沿，不能被当成重复吞掉（否则双击丢一下）。
+        // Only the first KEY_DOWN that happened at or before the moment the edge was seen belongs to the edge click; a second
+        // press whose edge was missed during a refresh has a later timestamp and must not be swallowed as a duplicate.
+        if (s_edge_pending && esp_timer_get_time() - s_edge_click_us >= 700000) s_edge_pending = false;
+        const bool edge_dup = type == PMU_EVT_KEY_DOWN && s_edge_pending &&
+                              (int32_t)(s_snap.event.timestamp_ms - s_edge_ts_ms) <= 20;
+        if (edge_dup) s_edge_pending = false;
+        if (s_click_on_down && type == PMU_EVT_KEY_DOWN && !edge_dup) {
+            lock++;
+            s_click_ts_prev = s_click_ts_last;
+            s_click_ts_last = s_snap.event.timestamp_ms;
+            s_click_ts_valid = s_click_ts_valid < 2 ? s_click_ts_valid + 1 : 2;
+            ESP_LOGI(TAG, "KEY_DOWN click id=%u age=%d ms", (unsigned)id, (int)(s_snap.uptime_ms - s_snap.event.timestamp_ms));
+        } else if (edge_dup) {
+            ESP_LOGI(TAG, "KEY_DOWN event id=%u age=%d ms (already counted by edge)", (unsigned)id, (int)(s_snap.uptime_ms - s_snap.event.timestamp_ms));
+        }
+        if (type == PMU_EVT_KEY_LONG) {
+            s_key_long = true;
+            ESP_LOGI(TAG, "KEY_LONG id=%u", (unsigned)id);
+        }
+        // AJie：按满长按时长后松手若还报短按，不当锁屏。/ AJie: a SHORT reported after a long hold does not lock.
+        if (type == PMU_EVT_KEY_SHORT && !s_click_on_down && !s_key_long &&
+            !(s_snap.config_ok && s_snap.config.key_long_ms && s_snap.event.arg0 >= s_snap.config.key_long_ms)) {
+            lock++;
             ESP_LOGI(TAG, "KEY_SHORT id=%u held=%u", (unsigned)id, (unsigned)s_snap.event.arg0);
         }
         if (id == 0) break;
@@ -400,6 +464,8 @@ bool read_pico_pmu_take_key_short(void) {
     }
     return lock;
 }
+
+bool read_pico_pmu_take_key_short(void) { return read_pico_pmu_take_key_clicks() > 0; }
 
 bool read_pico_pmu_take_key_wakeup(void) {
     bool wake = false;

@@ -1,2 +1,4 @@
 dependencies:
   espressif/qrcode: "0.2.0"
+  # AJie USB 传书：TinyUSB 大容量存储（MSC）。/ AJie USB transfer: TinyUSB mass storage (MSC).
+  espressif/esp_tinyusb: "3.0.1"

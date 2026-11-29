@@ -140,6 +140,9 @@ EpdRect ui_inset_rect(EpdRect r, int d);
 EpdRect ui_rect_union(EpdRect a, EpdRect b);
 
 bool ui_rect_hit(EpdRect rect, uint16_t x, uint16_t y);
+/// 最小命中尺寸（像素）：墨水屏触控偏差大，≥88 px（约 7.5 mm）才不容易点歪。/ Minimum hit size in px (about 7.5 mm).
+#define UI_HIT_MIN 88
+bool ui_rect_hit_pad(EpdRect rect, uint16_t x, uint16_t y);
 /// 等分网格：cols 列、从 y0 起按行高 h + UI_GAP 向下排。绘制和命中共用。
 /// Equal-width grid: cols columns from y0, row height h + UI_GAP. Shared by draw and hit-test.
 EpdRect ui_grid_rect(int col, int cols, int row, int y0, int h);

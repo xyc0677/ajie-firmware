@@ -7,13 +7,13 @@
  *
  * 冻结：按用户双模式要求提供热点与已有WiFi，离页停止网络。
  * 本页停留期间不计空闲自动休眠，避免等人传文件时热点和接收被掐断。
- * 决策变更：2 分钟空闲锁屏会把传书流程关掉，用户要求这段流程不能被打断。
+ * 决策变更：2 分钟空闲锁屏会把传书流程关掉，设计要求：这段流程不能被打断。
  * 电源键锁屏仍走全局路径，深睡/断电会中断传输。
  * render只画快照；内置存储单文件上限由book_store提供，不格式化TF卡。
  * 上传并发扫描曾欠载，页内增加预填余量；离页停服后恢复，不改波形或像素时钟。
- * 用户要求设备端配网：停服后扫描选网，ASCII密码只在连接保存时写入，离开输入页即清空。
+ * 设计要求：设备端配网：停服后扫描选网，ASCII密码只在连接保存时写入，离开输入页即清空。
  * 用户验收要求停止后恢复进入传书前的页面或菜单位置；遗忘网络必须确认。
- * 用户要求联网后提供网址二维码；热点用单码切换连接/网页，网络变更清除旧码。
+ * 设计要求：联网后提供网址二维码；热点用单码切换连接/网页，网络变更清除旧码。
  * 卡失效时停止并汇合接收任务，清除旧容量与二维码；当前请求不得切换存储源。
  * Frozen: user-requested AP/STA modes stop networking on exit.
  * Idle auto-sleep does not run while this page is current, so a waiting hotspot and reception stay up.
@@ -26,12 +26,16 @@
  * User-requested URL QR follows network readiness; AP switches one code between joining and browsing, discarding stale codes on changes.
  * Lost media stops and joins reception and clears capacity/QR; never switch storage beneath an active request.
  */
+// AJie：设计要求：传书与 Wi-Fi 设置分开；app_transfer_open_wifi_setup() 后进入本页只做配网，完成或取消即返回来源页。
+// AJie: users asked to split transfer from Wi-Fi setup; after app_transfer_open_wifi_setup() this page only provisions and returns to its origin when done or cancelled.
 // 整个传书页暂停 SD 字体并使用内置字库；HTTP 停止后才恢复读取。
 // Use the built-in font and suspend SD font opens for this page; resume only after HTTP stops.
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_session.h"
 #include "app.h"
+#include "app_transfer.h"
 #include "book_store.h"
 #include "book_progress.h"
 #include "display.h"
@@ -84,6 +88,13 @@ static size_t s_network_count, s_network_page;
 static bool s_scan_pending, s_saved_configured, s_password_visible, s_forget_confirm;
 static char s_saved_ssid[33], s_password[PASSWORD_MAX + 1], s_network_message[96];
 static int s_keyboard_mode;
+// AJie：独立 Wi-Fi 设置入口。s_wifi_request 由调用方在切页前置位，on_enter 消费；
+// s_wifi_only 期间只显示配网视图，保存/连接/返回都回到调用方，不启动传书。
+// AJie: standalone Wi-Fi setup entry. Callers set s_wifi_request before switching; on_enter consumes it.
+// While s_wifi_only, only the provisioning views show; save/connect/back return to the caller without starting transfer.
+static bool s_wifi_request, s_wifi_only, s_wifi_done;
+
+void app_transfer_open_wifi_setup(void) { s_wifi_request = true; }
 
 static void render(app_ctx_t* ctx, uint8_t* fb);
 static void stop_session(void);
@@ -184,7 +195,7 @@ static void draw_networks(uint8_t* fb) {
     provisioning_button(fb, network_control_rect(7), "上一页", 7);
     provisioning_button(fb, network_control_rect(8), "重新扫描", 8);
     provisioning_button(fb, network_control_rect(9), "下一页", 9);
-    provisioning_button(fb, network_control_rect(10), "返回传书", 10);
+    provisioning_button(fb, network_control_rect(10), s_wifi_only ? "返回" : "返回传书", 10);
     ui_draw_menu_handle(fb, false);
 }
 
@@ -225,6 +236,16 @@ static void draw_password(uint8_t* fb) {
 }
 
 static void queue_network_start(read_pico_transfer_mode_t mode) {
+    // 独立配网入口不启动传书，交给调用方按新网络重新联网。
+    // The standalone setup entry never starts transfer; the caller reconnects with the new network.
+    if (s_wifi_only) {
+        s_forget_confirm = false;
+        s_scan_pending = false;
+        s_pressed = -1;
+        clear_password();
+        s_wifi_done = true;
+        return;
+    }
     s_mode = mode;
     s_qr_url = mode == READ_PICO_TRANSFER_MODE_STA;
     clear_qr();
@@ -357,6 +378,11 @@ static app_redraw_t provisioning_gesture(app_ctx_t* ctx, const ui_gesture_event_
                                                   : network_control_rect(old >= 0 ? old : origin >= 0 ? origin : 0);
     if (action) {
         app_redraw_t redraw = provisioning_action(origin);
+        if (s_wifi_done) {
+            s_wifi_done = false;
+            ctx->request_return = true;
+            return APP_REDRAW_NONE;
+        }
         if (redraw == APP_REDRAW_PAGE) return redraw;
         render(ctx, ctx->fb);
         s_area = ui_rect_union(old_rect, (EpdRect){UI_MARGIN, 240, ui_content_width(), 744});
@@ -429,7 +455,10 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
     if (s_view == TRANSFER_PASSWORD) { draw_password(fb); return; }
     (void)ctx;
     ui_clear_page(fb);
-    ui_draw_header(fb, "传书 Transfer", "浏览器上传图书或 TTF 字体");
+    // AJie：网页升级固件要输入这个升级码。/ AJie: web firmware updates need this code.
+    char sub[64] = "浏览器上传图书或 TTF 字体";
+    if (s_status.network_ready && s_status.ota_code[0]) snprintf(sub, sizeof(sub), "浏览器上传图书或字体 · 升级码 %s", s_status.ota_code);
+    ui_draw_header(fb, "传书 Transfer", sub);
     for (int i = 0; i < 2; ++i) {
         EpdRect r = control_rect(i);
         if (s_pressed == i) ui_draw_pressed_round_rect(fb, r, UI_BTN_RADIUS);
@@ -496,6 +525,13 @@ static void on_enter(app_ctx_t* ctx) {
     read_pico_transfer_get_saved_wifi(s_status.wifi_ssid, &s_status.wifi_configured);
     s_poll_ms = 0;
     s_free = 0;
+    // 独立配网入口：直接进扫描视图，不排队启动传书。
+    // Standalone setup entry: go straight to the scan view without queueing a transfer start.
+    s_wifi_only = s_wifi_done = false;
+    if (s_wifi_request) {
+        s_wifi_request = false;
+        s_wifi_only = enter_networks();
+    }
 }
 
 static void stop_session(void) {
@@ -512,7 +548,7 @@ static void stop_session(void) {
 // Join HTTP before clearing the old root; in-flight requests never move to another storage.
 static void transfer_on_media_lost(app_ctx_t* ctx) {
     (void)ctx;
-    if (s_root.is_flash) return;
+    if (s_root.is_flash || s_wifi_only) return;
     stop_session();
     s_start_pending = s_scan_pending = false;
     s_view = TRANSFER_HOME;
@@ -532,6 +568,7 @@ static void transfer_on_exit(app_ctx_t* ctx) {
     display_set_bulk_io(false);
     guard_draw_result(ctx->hl, update_display_white(ctx->hl));
     if (s_any_changed) book_store_notify_changed();
+    s_wifi_only = s_wifi_done = false;
     ESP_LOGI(TAG, "heap before=%u after=%u internal_before=%u internal_after=%u",
              (unsigned)s_heap_before, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
              (unsigned)s_internal_before, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -548,7 +585,7 @@ static app_redraw_t on_tick(app_ctx_t* ctx) {
             s_free = book_store_free_bytes(&s_root);
             read_pico_transfer_cfg_t cfg = {.mode = s_mode, .root_dir = s_root.path, .is_flash = s_root.is_flash,
                 .font_dir = s_root.is_flash ? NULL : "/sdcard/fonts",
-                .file_limit = book_store_file_limit(&s_root), .free_bytes_cb = free_bytes, .free_bytes_ctx = &s_root, .file_changed_cb = book_progress_forget};
+                .file_limit = book_store_file_limit(&s_root), .free_bytes_cb = free_bytes, .free_bytes_ctx = &s_root, .file_changed_cb = book_progress_forget, .hooks = ajie_web_hooks()};
             err = read_pico_transfer_start(&cfg);
             s_session_started = err == ESP_OK;
             read_pico_transfer_get_status(&s_status);

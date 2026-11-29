@@ -12,9 +12,9 @@
 
 #include "epdiy.h"
 
-// 日常整页用 GL16，白底残影靠 APP_GC16_EVERY 周期 GC16 压掉。
+// 日常整页用 GL16，白底残影靠残影预算（display.c）周期 GC16 压掉。
 // KEY2、铺白、睡眠画面这类「清屏重来」仍直接走 GC16。
-// Daily pages use GL16; APP_GC16_EVERY periodically GC16-cleans the gray floor.
+// Daily pages use GL16; the ghost budget (display.c) periodically GC16-cleans the gray floor.
 // KEY2, wipe-to-white and sleep faces still go GC16.
 #define APP_REFRESH_BALANCED 0
 #define APP_REFRESH_ALL_DU 1
@@ -37,8 +37,7 @@
 // 手指、传感器等连续变化过程始终优先响应速度。/ Motion always prefers DU.
 #define APP_DYNAMIC_REFRESH_MODE MODE_DU
 
-// 差分刷（DU/GL16）连续多少次后，下一次自动升为全像素 GC16 压掉累积的灰底。
-// 跟随 DU（E0470_FOLLOW_WAVEFORM）不计数也不升级。0 = 关闭。
-// After this many DU/GL16 updates, the next one is a full-pixel GC16.
-// FOLLOW DU does not count. 0 disables the upgrade.
+// 旧：差分刷（DU/GL16）连续多少次后升 GC16。AJie 已改为按累计残影面积（display.c 残影预算），此值不再使用，
+// 仅为兼容保留。/ Legacy: soft pushes before a GC16. AJie now uses the accumulated-ghost-area budget in display.c;
+// kept only for compatibility, no longer read.
 #define APP_GC16_EVERY 14

@@ -43,3 +43,6 @@ idf_component_register(
 # formatting specifiers maybe incompatible between idf versions because of different int definitions
 component_compile_options(-Wno-error=format= -Wno-format)
 set_source_files_properties("src/output_common/lut.c" PROPERTIES COMPILE_OPTIONS -mno-fix-esp32-psram-cache-issue)
+
+# AJie：墨水屏驱动是热路径，组件整体保持 -O2（全局是 -Os）。/ AJie: the panel driver is a hot path; keep the whole component at -O2 (global is -Os).
+target_compile_options(${COMPONENT_LIB} PRIVATE -O2)

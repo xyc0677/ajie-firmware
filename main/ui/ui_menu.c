@@ -10,6 +10,8 @@
 
 #include "ui_menu.h"
 
+#include "ajie_ui.h"
+
 #include <stdio.h>
 
 #include "app_registry.h"
@@ -70,13 +72,14 @@ static void draw_menu_arrow(
     }
 }
 
+// AJie：把手画成“回首页”图标（没有演示菜单了）。/ AJie: the handle is a home button (no demo menu).
 void ui_draw_menu_handle(uint8_t* framebuffer, bool menu_open) {
+    (void)menu_open;
+    (void)draw_menu_arrow;
     EpdRect btn = menu_btn_rect();
-    ui_draw_selected_round_rect(framebuffer, btn, UI_BTN_RADIUS);
-    draw_menu_arrow(
-        framebuffer, btn.x + btn.width / 2, btn.y + btn.height / 2,
-        !menu_open, UI_GRAY_BLACK
-    );
+    ui_fill_round_rect(framebuffer, btn, btn.height / 2, UI_GRAY_WHITE);
+    aj_card(framebuffer, btn);
+    aj_icon(framebuffer, btn.x + (btn.width - 40) / 2, btn.y + (btn.height - 40) / 2, AJ_ICON_HOME, 40, AJ_INK, AJ_WHITE);
 }
 
 bool ui_menu_row_rect(int leaf, int row, EpdRect* out) {
@@ -145,7 +148,16 @@ void ui_draw_menu_page(uint8_t* framebuffer, const app_desc_t* current, int leaf
     ui_draw_menu_handle(framebuffer, true);
 }
 
+// AJie 桌面与面板自己画底栏，期间关掉把手的触摸命中；KEY3 仍能开菜单。
+// The AJie launcher and panel draw their own bar, so the handle's touch hit is off there; KEY3 still opens the menu.
+static bool s_handle_enabled = true;
+
+void ui_menu_handle_set_enabled(bool enabled) {
+    s_handle_enabled = enabled;
+}
+
 bool ui_menu_handle_hit_test(uint16_t x, uint16_t y) {
+    if (!s_handle_enabled) return false;
     return ui_rect_hit(menu_btn_rect(), x, y);
 }
 

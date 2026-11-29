@@ -56,7 +56,22 @@ esp_err_t book_progress_clear(const char* path);
 /// 有效路径在首次 NVS 操作前使对应待保存监视失效，失败也不回写旧文件进度。
 /// Invalidate matching pending watches before any NVS operation so failures cannot restore an old file's progress.
 esp_err_t book_progress_forget(const char* path);
+/// AJie：书被删/改名/覆盖时额外清理按书存的数据（逐书排版、阅读计划）的回调，只注册一个。/ AJie: callback that clears per-book data (per-book typesetting, reading plan) when a book is deleted/renamed/overwritten; one slot.
+void book_progress_set_forget_hook(void (*cb)(const char* path));
 /// 读取最后一本的路径；失败输出空串。/ Read the last book path; output an empty string on failure.
+/// AJie：每次 save/clear 加一（书库据此刷新进度）。/ AJie: bumped by every save/clear (the library refreshes progress on it).
+unsigned book_progress_generation(void);
+/// AJie：每次 forget（文件提交/改名/删除）加一，任何线程可调用（书库据此重扫）。
+/// AJie: bumped by every forget (file commit/rename/delete), any thread (the library rescans on it).
+unsigned book_progress_forget_generation(void);
 bool book_progress_last_path(char* out, size_t cap);
 /// 保存最后路径；空串清除自动恢复入口。/ Save last path; empty string clears automatic restore.
 esp_err_t book_progress_set_last_path(const char* path);
+/// AJie：按最近使用淘汰，NVS 只留最近读过的 keep 本；更旧的先写进当前用户 TF 数据目录的 progress-archive.json，
+/// 写成功才从 NVS 删（force 为真时没卡也删）。返回删掉的条数。只在主循环调用（与进度写入串行）。
+/// AJie: LRU pruning keeps the keep most recently read books in NVS; older ones are first written to
+/// progress-archive.json in the current user's TF data folder and removed from NVS only once that succeeds (force
+/// removes them even without a card). Returns the number removed. Main loop only (serialized with progress writes).
+int book_progress_prune(int keep, bool force);
+/// AJie：当前用户 NVS 里的进度记录数。/ AJie: progress records in the current user's NVS.
+int book_progress_count(void);

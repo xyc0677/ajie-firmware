@@ -293,3 +293,124 @@ enum EpdDrawError continuous_du_scan(EpdiyHighlevelState* hl, EpdRect area) {
     }
     return EPD_DRAW_SUCCESS;
 }
+
+
+/* ---- AJie 水波纹 / AJie ripple ---- */
+
+#include <math.h>
+#include "esp_timer.h"
+
+#define RIPPLE_MAX_STEPS 40
+#define RIPPLE_MAX_PIXELS (480 * 1024)
+
+int continuous_du_ripple(EpdiyHighlevelState* hl, const uint8_t* to, const uint8_t* from, int cx, int cy,
+                         int delay_steps, int phases, enum EpdDrawError* err_out) {
+    if (err_out) *err_out = EPD_DRAW_SUCCESS;
+    if (hl == NULL || to == NULL || from == NULL || phases < 1) return -1;
+    if (delay_steps < 1) delay_steps = 1;
+    if (delay_steps > RIPPLE_MAX_STEPS) delay_steps = RIPPLE_MAX_STEPS;
+    const int W = epd_width(), H = epd_height();
+    const int stride = W / 2;
+    const int64_t t0 = esp_timer_get_time();
+
+    // 最远角距离 → 每像素的起始扫描序号（0..delay_steps）。/ Farthest corner distance -> start step per pixel.
+    float rmax = 1.0f;
+    const int xs[2] = { 0, W - 1 }, ys[2] = { 0, H - 1 };
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++) {
+            const float dx = (float)(xs[a] - cx), dy = (float)(ys[b] - cy);
+            const float d = sqrtf(dx * dx + dy * dy);
+            if (d > rmax) rmax = d;
+        }
+    const float scale = (float)delay_steps / rmax;
+
+    // 两遍：先数每个起始序号有多少像素，再按序号归档（计数排序）。
+    // Two passes: count pixels per start step, then file them (counting sort).
+    int count[RIPPLE_MAX_STEPS + 2] = {0};
+    int total = 0;
+    uint32_t* list = NULL;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) {
+            // 前缀和 → 各序号起点。/ Prefix sums -> start of each step.
+            int acc = 0;
+            for (int d = 0; d <= delay_steps + 1; d++) { const int c = count[d]; count[d] = acc; acc += c; }
+        }
+        if (pass == 1) {
+            // 差异像素太多（整页大图）就不做波纹，调用方走普通落定。/ Too many differing pixels (a full-page image): no ripple.
+            if (total > RIPPLE_MAX_PIXELS || total == 0) return total == 0 ? 0 : -1;
+            list = heap_caps_malloc((size_t)total * sizeof(uint32_t) + 16, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!list) return -1;
+        }
+        for (int y = 0; y < H; y++) {
+            const uint8_t* tr = to + (size_t)y * stride;
+            const uint8_t* fr = from + (size_t)y * stride;
+            const float dy = (float)(y - cy);
+            for (int bx = 0; bx < stride; bx++) {
+                if (tr[bx] == fr[bx]) continue;
+                for (int k = 0; k < 2; k++) {
+                    const int tn = k ? (tr[bx] >> 4) : (tr[bx] & 0x0F);
+                    const int fn = k ? (fr[bx] >> 4) : (fr[bx] & 0x0F);
+                    if ((tn < 8) == (fn < 8)) continue;
+                    const int x = bx * 2 + k;
+                    const float dx = (float)(x - cx);
+                    int d = (int)(sqrtf(dx * dx + dy * dy) * scale);
+                    if (d > delay_steps) d = delay_steps;
+                    if (pass == 0) { count[d]++; total++; }
+                    else {
+                        // 记像素序号与目标：bit31 = 压黑。/ Pixel index and target: bit 31 = darken.
+                        list[count[d]++] = (uint32_t)(y * W + x) | (tn < 8 ? 0x80000000u : 0u);
+                    }
+                }
+            }
+        }
+        if (pass == 1) {
+            // 归档后 count[d] 变成“序号 d 的终点”，起点 = count[d-1]。/ After filing, count[d] is the end of step d; the start is count[d-1].
+            const int64_t t1 = esp_timer_get_time();
+            uint8_t* diff = hl->difference_fb;
+            memset(diff, 0x88, (size_t)W * H);
+            read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);
+            const int scans = delay_steps + phases;
+            int done = 0;
+            enum EpdDrawError err = EPD_DRAW_SUCCESS;
+            for (int s = 0; s < scans && err == EPD_DRAW_SUCCESS; s++) {
+                memset(hl->dirty_lines, 0, sizeof(bool) * H);
+                memset(hl->dirty_columns, 0, W / 2);
+                bool any = false;
+                const int d0 = s - phases + 1 > 0 ? s - phases + 1 : 0;
+                const int d1 = s < delay_steps ? s : delay_steps;
+                for (int d = d0; d <= d1; d++) {
+                    const int a = d ? count[d - 1] : 0, b = count[d];
+                    for (int i = a; i < b; i++) {
+                        const uint32_t e = list[i];
+                        const int idx = (int)(e & 0x7FFFFFFFu);
+                        const int y = idx / W, x = idx - y * W;
+                        diff[idx] = (e & 0x80000000u) ? 0x0F : 0xF0;
+                        hl->dirty_lines[y] = true;
+                        hl->dirty_columns[x / 2] |= (x & 1) ? 0xF0 : 0x0F;
+                        any = true;
+                    }
+                }
+                if (any) {
+                    err = epd_draw_base(epd_full_screen(), diff, epd_full_screen(), MODE_PACKING_1PPB_DIFFERENCE | MODE_DU,
+                                        25, hl->dirty_lines, hl->dirty_columns, &continuous_du_waveform);
+                }
+                // 这一轮驱动满 phases 个相位的像素（起始序号 = s-phases+1）回到“不驱动”。
+                // Pixels that have now had their `phases` phases (start step s-phases+1) go back to "do not drive".
+                const int ds = s - phases + 1;
+                if (ds >= 0 && ds <= delay_steps) {
+                    const int a = ds ? count[ds - 1] : 0, b = count[ds];
+                    for (int i = a; i < b; i++) diff[list[i] & 0x7FFFFFFFu] = 0x88;
+                }
+                done++;
+            }
+            // 出错中途退出：把没收尾的像素也复位。/ On an early error reset the rest as well.
+            if (done < scans) memset(diff, 0x88, (size_t)W * H);
+            if (err_out) *err_out = err;
+            heap_caps_free(list);
+            ESP_LOGI(TAG, "ripple pixels=%d prep=%lld ms scans=%d run=%lld ms", total, (long long)((t1 - t0) / 1000), done,
+                     (long long)((esp_timer_get_time() - t1) / 1000));
+            return done;
+        }
+    }
+    return -1;
+}

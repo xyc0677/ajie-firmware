@@ -59,6 +59,32 @@ esp_err_t book_chapter_load_image(size_t i, const char *reference, uint8_t **pix
     if (!s_epub) return ESP_ERR_NOT_SUPPORTED;
     return book_epub_load_image(s_epub, i, reference, pixels, width, height);
 }
+esp_err_t book_chapter_load_image_fit(size_t i, const char *reference, unsigned max_w, unsigned max_h,
+                                      uint8_t **pixels, uint16_t *width, uint16_t *height) {
+    if (!pixels || !width || !height) return ESP_ERR_INVALID_ARG;
+    *pixels = NULL; *width = *height = 0;
+    if (!s_epub) return ESP_ERR_NOT_SUPPORTED;
+    return book_epub_load_image_fit(s_epub, i, reference, max_w, max_h, pixels, width, height);
+}
+esp_err_t book_probe_image(blk_t *block) {
+    if (!block) return ESP_ERR_INVALID_ARG;
+    if (!s_epub) { block->image_probed = true; return ESP_ERR_NOT_SUPPORTED; }
+    return book_epub_probe_image(s_epub, block);
+}
+esp_err_t book_title(char *buf, size_t cap) {
+    if (!buf || !cap) return ESP_ERR_INVALID_ARG;
+    buf[0] = 0;
+    const char *title = book_epub_title(s_epub);
+    if (!title || !title[0]) return ESP_ERR_NOT_FOUND;
+    size_t n = strlen(title);
+    if (n >= cap) {
+        // 停在 UTF-8 字符边界。/ Stop at a UTF-8 boundary.
+        n = cap - 1;
+        while (n && ((unsigned char)title[n] & 0xc0) == 0x80) --n;
+    }
+    memcpy(buf, title, n); buf[n] = 0;
+    return ESP_OK;
+}
 uint32_t book_total_bytes(void) { return s_epub ? book_epub_total_bytes(s_epub) : s_book.total; }
 uint32_t book_chapter_byte_offset(size_t i) {
     return s_epub ? book_epub_chapter_byte_offset(s_epub, i) : i < s_book.count ? s_book.entries[i].offset : 0;

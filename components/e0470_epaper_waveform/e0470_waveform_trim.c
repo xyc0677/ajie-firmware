@@ -10,9 +10,11 @@
 
 #include "e0470_waveform_trim.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "epdiy.h"
+#include "esp_heap_caps.h"
 
 #define MAX_PHASES 64
 
@@ -83,7 +85,11 @@ int e0470_waveform_trim(
     }
 
     const uint8_t(*data)[16][4] = (const uint8_t(*)[16][4])src->luts;
-    static trimmed_seq_t seqs[16][16];
+    // AJie：17 KB 中间表只在开机裁剪时用一次，临时放 PSRAM，用完释放（原为内部 RAM 静态数组）。
+    // AJie: the 17 KB scratch table is used once at boot; borrow it from PSRAM and free it (was a static in internal RAM).
+    trimmed_seq_t (*seqs)[16] = heap_caps_malloc(sizeof(trimmed_seq_t) * 16 * 16, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (seqs == NULL) seqs = malloc(sizeof(trimmed_seq_t) * 16 * 16);
+    if (seqs == NULL) return 0;
     int longest = 0;
 
     for (int to = 0; to < 16; to++) {
@@ -96,7 +102,10 @@ int e0470_waveform_trim(
     }
 
     const int phases = longest + trim->hold;
-    if (phases > src->phases) return 0;  // 只允许变短，调用方按 src->phases 给的缓冲 / Shorter only; caller sized dst to src->phases
+    if (phases > src->phases) {  // 只允许变短，调用方按 src->phases 给的缓冲 / Shorter only; caller sized dst to src->phases
+        free(seqs);
+        return 0;
+    }
 
     memset(dst_data, 0, (size_t)phases * 16 * 4);
     for (int to = 0; to < 16; to++) {
@@ -106,5 +115,6 @@ int e0470_waveform_trim(
             for (int i = 0; i < t->len; i++) lut_set(dst_data, start + i, to, from, t->seq[i]);
         }
     }
+    free(seqs);
     return phases;
 }

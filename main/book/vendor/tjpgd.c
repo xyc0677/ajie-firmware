@@ -1002,7 +1002,11 @@ static JRESULT mcu_output (
                             py += 64 - 8;    /* Jump to next block if double block height */
                         }
                     }
+#if JD_FASTDECODE == 2
+                    *pix++ = BYTECLIP(*py++);           /* AJie: level 2 keeps Y unclipped (int16), so clip here */
+#else
                     *pix++ = (uint8_t) * py++;          /* Get and store a Y value as grayscale */
+#endif
                 }
             }
         }
@@ -1060,7 +1064,7 @@ static JRESULT mcu_output (
                     *pix++ = /*G*/ BYTECLIP(yy - ((int)(0.344 * CVACC) * cb + (int)(0.714 * CVACC) * cr) / CVACC);
                     *pix++ = /*B*/ BYTECLIP(yy + ((int)(1.772 * CVACC) * cb / CVACC));
                 } else {
-                    *pix++ = yy;
+                    *pix++ = BYTECLIP(yy);  /* AJie: clip, level 2 keeps DC unclipped */
                 }
             }
         }

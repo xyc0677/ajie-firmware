@@ -42,6 +42,8 @@ extern "C" {
 /// Menu handle in the rightmost bar cell; an up arrow means the menu can open. Every page draws it.
 void ui_draw_menu_handle(uint8_t* framebuffer, bool menu_open);
 bool ui_menu_handle_hit_test(uint16_t x, uint16_t y);
+/// 开关把手的触摸命中。/ Enable or disable the handle's touch hit.
+void ui_menu_handle_set_enabled(bool enabled);
 
 void ui_draw_menu_page(uint8_t* framebuffer, const app_desc_t* current, int leaf);
 /// 命中条目时返回它在注册表里的下标，翻页返回 UI_MENU_HIT_PREV / NEXT。

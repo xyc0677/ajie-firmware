@@ -31,7 +31,8 @@ CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# AJie：全局 -Os 腾程序空间，热路径在 CMake 里单独 -O2。/ AJie: global -Os for app space; hot paths get -O2 in CMake.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # 1ms tick：EPD 上电流程里按毫秒轮询 PGOOD，100Hz 的 tick 会把每次等待放大到 10ms
 CONFIG_FREERTOS_HZ=1000
 # 长文件名以 UTF-8 交给界面与 fopen；磁盘 LFN 保持 UTF-16，不需要增加 CP936 表。
@@ -47,3 +48,47 @@ CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_MAX_URI_LEN=1024
+# 网页固件升级：双 OTA 分区（partitions_16M.csv），新固件首次启动待确认，主程序界面起来后调用
+# esp_ota_mark_app_valid_cancel_rollback()；未确认就重启则引导程序回滚到旧固件。改此项须重刷引导程序。
+# Browser OTA: dual OTA slots in partitions_16M.csv; a new image boots pending-verify and main marks it valid
+# once the UI is up, otherwise the bootloader rolls back. Changing this requires reflashing the bootloader.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# AJie：TLS 缓冲放 PSRAM，省内部内存给 Wi-Fi。/ AJie: TLS buffers in PSRAM to leave internal RAM for Wi-Fi.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# AJie 传书提速：TCP 接收窗口 4 MSS（5.7 KB）太小，写 TF 卡的几十毫秒里发送端只能塞进 5.7 KB 就停下等窗口，
+# 收与写完全串行。32 KB 窗口让写卡期间网络照常收。邮箱按 WND/MSS+2 取 32。分段缓存在 Wi-Fi 动态 RX
+# 缓冲里，SPIRAM_TRY_ALLOCATE_WIFI_LWIP 下优先放 PSRAM，静态内部内存不变。
+# AJie faster uploads: a 4-MSS (5.7 KB) receive window lets the sender push only 5.7 KB while the TF card is
+# busy for tens of milliseconds, so receive and write run strictly in series. A 32 KB window keeps the network
+# flowing during card writes. The mailbox follows WND/MSS+2 = 32. Segments sit in Wi-Fi dynamic RX buffers,
+# which prefer PSRAM under SPIRAM_TRY_ALLOCATE_WIFI_LWIP; static internal RAM is unchanged.
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+# AJie：崩溃时把核心转储写进 coredump 分区（0xFB0000，64 KB）。IDF 6.1 只剩 ELF 格式、校验内置，开机检查完整性
+# （ESP_COREDUMP_CHECK_BOOT 默认开）；idf.py coredump-info 可读出。
+# AJie: on a crash write a core dump to the coredump partition (0xFB0000, 64 KB). IDF 6.1 has only the ELF format with
+# a built-in checksum, checked at boot (ESP_COREDUMP_CHECK_BOOT, default on); read it with idf.py coredump-info.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# AJie 性能（A9）：TF 上字体与 EPUB 是只读随机访问，开 FatFs 快速寻址（CLMT 64 字，写模式自动回退）；
+# 关掉开机 8 MB PSRAM 全量自检，省开机/软睡唤醒时间。
+# AJie perf (A9): fonts and EPUBs on the card are read-only random access, so enable FatFs fast seek (64-word CLMT;
+# write-mode files fall back automatically); skip the full 8 MB PSRAM test at boot to shorten boot / soft-sleep wake.
+CONFIG_FATFS_USE_FASTSEEK=y
+CONFIG_FATFS_FAST_SEEK_BUFFER_SIZE=64
+CONFIG_SPIRAM_MEMTEST=n
+
+# AJie：USB 传书（TinyUSB 大容量存储，只在用户点“开始 USB 传书”时把 USB 口切到 OTG）。
+# AJie: USB book transfer (TinyUSB mass storage; the USB port switches to OTG only when the user starts it).
+CONFIG_TINYUSB_MSC_ENABLED=y
+CONFIG_TINYUSB_MSC_BUFSIZE=4096
+CONFIG_TINYUSB_DESC_MANUFACTURER_STRING="AJie"
+CONFIG_TINYUSB_DESC_PRODUCT_STRING="AJie Pico"
+CONFIG_TINYUSB_DESC_MSC_STRING="AJie TF"
+
+# 深睡唤醒跳过 bootloader 的应用镜像校验（约 0.6 s），唤醒更快。/ Skip app image validation on deep-sleep wake (~0.6 s) for a faster wake.
+CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y
+# 关机/深睡由 PMU 断电，唤醒是上电复位（POWERON），所以也要跳过上电校验才有效。/ Off and deep sleep cut power in the PMU, so the wake is a power-on reset; skip validation on power-on too.
+CONFIG_BOOTLOADER_SKIP_VALIDATE_ON_POWER_ON=y

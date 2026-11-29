@@ -1,19 +1,13 @@
 # Contributing
 
-Contributions to Read Pico firmware, board support, drivers, tools, and documentation are welcome. Issues and pull requests may be written in English, Simplified Chinese, or Japanese. Keep each PR focused on one problem; discuss major behavior or hardware changes in an issue first.
+AJie is a small personal project. Issues and pull requests are welcome.
 
-## Development
+- Build and flash instructions are in [README.md](README.md); host-side tests run with `tools/run_host_tests.sh`.
+- Keep new files under Apache-2.0 with an SPDX header (`SPDX-FileCopyrightText: <year> <name>`).
+- If you add or change third-party code or data, update [THIRD_PARTY.md](THIRD_PARTY.md) and keep the original
+  license text next to it.
+- Comments are bilingual (Chinese first, English second) in the existing style; keep that.
+- Please do not flash merged whole-flash images (see the warning in the README).
 
-Start with [README.md](README.md) for hardware and ESP-IDF v6.1 build instructions, and [AGENTS.md](AGENTS.md) for component boundaries, page callbacks, bilingual comments, and frozen decisions. Reuse existing components and drawing helpers. Add demo pages through the registry rather than changing the shared event loop.
-
-Preserve the board-specific timing in `sdkconfig.defaults`; `sdkconfig.ci` checks compilation only. VCOM remains factory-calibrated in the PMU, and the SY7636A power page stays read-only. Explain any proposed change to a frozen decision and update its block before changing the behavior.
-
-## Pull requests
-
-- Describe the problem, resulting behavior, affected components, and related issue.
-- State checks actually performed and anything unverified. Distinguish compilation from physical-board testing; include hardware and configuration for device observations. Documentation-only changes do not require a build or device test.
-- Keep README language editions aligned where practical, or identify remaining translations.
-- Preserve SPDX headers and third-party license notices. Submit only material you have the right to share under the applicable license; new vendor files, fonts, waveforms, and assets need a clear source and redistribution permission.
-- Remove credentials, private device identifiers, personal content, and supplier-confidential material from files, logs, and screenshots.
-
-See [Security](SECURITY.md) for private reports, [Support](SUPPORT.md) for help, and the [Code of Conduct](CODE_OF_CONDUCT.md) for community participation.
+贡献说明：欢迎提 issue 和 PR。构建与刷机见 README；新文件请加 SPDX 头并使用 Apache-2.0；新增或修改第三方代码、数据时请同步更新
+THIRD_PARTY.md 并保留原许可证；注释沿用中文在前、英文在后的双语风格；不要刷合并的整片镜像。

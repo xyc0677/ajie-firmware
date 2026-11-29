@@ -26,7 +26,13 @@ typedef enum {
     APP_WAKE_NONE = 0,
     APP_WAKE_KEY,
     APP_WAKE_PICKUP,
+    APP_WAKE_TIMER,   ///< AJie：信息屏定时唤醒 / AJie: info-screen timer wake
+    APP_WAKE_ALARM,   ///< AJie：日程提醒或定时关机到点 / AJie: a reminder or scheduled power-off is due
 } app_wake_source_t;
+
+/// AJie：下一次 app_light_sleep_wait 最多睡 ms 毫秒（0 = 不定时），醒来后自动清除。只给信息屏这类常驻页用。
+/// AJie: the next app_light_sleep_wait sleeps at most ms (0 = no timer); cleared after waking. For info-screen pages.
+void app_light_sleep_set_timer(int64_t ms);
 
 /// 登记常开 3V3 上的触摸与加速度计，睡前由本模块送进最低功耗态。
 /// Register the always-on touch and accelerometer so sleep paths can park them.
@@ -38,6 +44,9 @@ bool app_lock_powers_down(void);
 void enter_lock_and_sleep(
     EpdiyHighlevelState* hl, int64_t* ignore_until_ms, sc7a20h_handle_t acc
 );
+/// AJie：刚解锁且屏上是屏保时返回 true（读一次即清）；调用方应整页全像素 GC16 重画当前页。
+/// AJie: true right after an unlock that left the saver on the panel (cleared on read); redraw with a full-pixel GC16.
+bool app_unlock_wants_full(void);
 
 /// 等电源键松开，避免进睡瞬间被同一下按住立刻唤醒。
 /// Wait for the power key to release so the same press does not wake immediately.

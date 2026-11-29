@@ -10,6 +10,7 @@
  */
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 #define ZIP_ENTRY_MAX 32768
@@ -33,3 +34,18 @@ size_t zip_entry_size(const zip_reader_t* reader, int index);
 /// 解压并校验 CRC；调用方持有 dst，不补 NUL。失败后缓冲内容未定义。
 /// Extract and verify CRC; caller owns dst, with no NUL appended. Buffer contents are undefined on failure.
 esp_err_t zip_extract(zip_reader_t* reader, int index, void* dst, size_t cap);
+/// AJie：只解出条目开头至多 cap 字节（读图片头用），不校验 CRC；*got 为实际字节数。
+/// AJie: extract at most the first cap bytes of an entry (for image headers) without CRC; *got is the byte count.
+esp_err_t zip_extract_prefix(zip_reader_t* reader, int index, void* dst, size_t cap, size_t* got);
+
+/* ---- AJie 书目索引缓存 / AJie book index cache ----
+ * 开书最慢的是读 66 KB 结尾 + 逐条扫中央目录（TF 卡上几十到上百毫秒）；解析结果原样存进索引文件，下次直接装回。
+ * Opening spends most time reading the 66 KB tail and scanning the central directory (tens to hundreds of ms on the
+ * card); the parsed result is stored verbatim in an index file and loaded back next time. */
+/// 导出解析好的目录（借用，随 reader 失效）。/ Export the parsed directory (borrowed, valid while the reader lives).
+void zip_dir_export(const zip_reader_t* reader, uint32_t* file_size, uint32_t* directory, uint16_t* count,
+                    const void** entries, size_t* entries_bytes);
+/// 用缓存的目录打开（文件大小必须一致；目录条目已校验过）。/ Open with a cached directory (the file size must match;
+/// the entries were validated when cached).
+esp_err_t zip_open_cached(const char* path, uint32_t file_size, uint32_t directory, uint16_t count,
+                          const void* entries, size_t entries_bytes, zip_reader_t** out);

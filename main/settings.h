@@ -28,6 +28,13 @@ const char* app_sleep_mode_name(app_sleep_mode_t mode);
 /// 空路径表示固件内建字体；非空为 SD 上的 TTF。/ Empty path is the built-in font; non-empty is a TTF on the SD card.
 const char* app_settings_font_path(void);
 void app_settings_set_font_path(const char* path);
+/// 系统（界面）字体，空 = 内置；老用户升级后默认内置，阅读字体不变。
+/// System (UI) font, empty = built-in; upgraded devices default to built-in and keep their reading font.
+const char* app_settings_ui_font_path(void);
+void app_settings_set_ui_font_path(const char* path);
+/// AJie 安全模式：本次开机两个字体槽都返回内置字体（存的设置不动）。/ AJie safe mode: both slots report the
+/// built-in font this boot (the saved setting is untouched).
+void app_settings_force_builtin_fonts(void);
 /// 上次浅睡唤醒源（app_wake_source_t），掉电也保留。/ Last light-sleep wake source (app_wake_source_t); kept across power loss.
 uint8_t app_settings_last_wake(void);
 void app_settings_set_last_wake(uint8_t src);

@@ -69,6 +69,15 @@ static bool heading(const char *s) {
         s += 7; while (*s == ' ' || *s == '\t') ++s;
         return isdigit((unsigned char)*s) != 0;
     }
+    // AJie：序章、楔子、番外等不带“第X章”的常见标题：整行要短且不含句号，免得把正文句子当成标题。
+    // AJie: common titles without 第X章 (序章, 楔子, 番外...): the whole line must be short and have no full stop, so a body sentence is not taken for a title.
+    {
+        static const char *const k[] = { "序章", "楔子", "引子", "前言", "后记", "尾声", "番外", "终章", "序言", "附录", "完本感言", "上架感言" };
+        for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); ++i) {
+            const size_t l = strlen(k[i]);
+            if (!strncmp(s, k[i], l) && strlen(s) <= 30 && !strstr(s, "。") && !strstr(s, "，")) return true;
+        }
+    }
     if (strncmp(s, "第", 3)) return false;
     s += 3; bool number = false;
     while (*s) {

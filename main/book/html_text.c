@@ -16,10 +16,18 @@
 
 #define PSRAM_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 
+#define FN_MAX_REFS 512
+#define FN_MAX_ANCHORS 1024
+#define FN_LINK_MAX 16  // 链接文字不超过这么多字节才算注释上标 / Link text up to this many bytes counts as a marker
+
 typedef struct {
     html_text_t text;
     size_t text_cap, block_cap, start;
     bool active, heading, block_heading, space;
+    size_t ref_cap, anchor_cap;
+    bool in_link;       // 正在 <a href="#..."> 里 / Inside <a href="#...">
+    size_t link_start;
+    char link_id[24];
 } writer_t;
 
 static unsigned char lower(unsigned char c) {
@@ -42,6 +50,8 @@ static bool name_equal(const char* name, const char* expected) {
 void html_text_free(html_text_t* text) {
     if (!text) return;
     free(text->utf8);
+    free(text->refs);
+    free(text->anchors);
     html_blocks_free(text->blocks, text->count);
     *text = (html_text_t){0};
 }
@@ -225,6 +235,68 @@ static char* image_source(const char* attrs, size_t len) {
     return NULL;
 }
 
+// AJie：取属性值（ASCII，不解实体），找不到返回 false。/ AJie: fetch an attribute value (ASCII, no entity decoding); false when absent.
+static bool attr_value(const char* attrs, size_t len, const char* want, char* out, size_t cap) {
+    const size_t want_len = strlen(want);
+    size_t at = 0;
+    while (at < len) {
+        while (at < len && ascii_space((unsigned char)attrs[at])) ++at;
+        size_t start = at;
+        while (at < len && name_char((unsigned char)attrs[at])) ++at;
+        if (at == start) break;
+        const bool match = at - start == want_len && !memcmp(attrs + start, want, want_len);
+        while (at < len && ascii_space((unsigned char)attrs[at])) ++at;
+        if (at == len || attrs[at++] != '=') continue;
+        while (at < len && ascii_space((unsigned char)attrs[at])) ++at;
+        if (at == len || (attrs[at] != '\'' && attrs[at] != '"')) break;
+        char quote = attrs[at++];
+        start = at;
+        while (at < len && attrs[at] != quote) ++at;
+        if (at == len) break;
+        const size_t end = at++;
+        if (!match) continue;
+        if (end - start >= cap || end == start) return false;
+        memcpy(out, attrs + start, end - start);
+        out[end - start] = 0;
+        return true;
+    }
+    return false;
+}
+
+// 记一个锚点：块内行内元素落在“当前块的最后一字”上，块级元素落在下一块开头。/ Record an anchor: an inline element inside
+// an active block lands on that block's last byte; a block-level one lands on the next block's start.
+static void add_anchor(writer_t* w, const char* id, bool block_level) {
+    if (w->text.anchor_count >= FN_MAX_ANCHORS) return;
+    if (w->text.anchor_count == w->anchor_cap) {
+        size_t cap = w->anchor_cap ? w->anchor_cap * 2 : 32;
+        if (cap > FN_MAX_ANCHORS) cap = FN_MAX_ANCHORS;
+        fn_anchor_t* a = heap_caps_realloc(w->text.anchors, cap * sizeof(*a), PSRAM_CAPS);
+        if (!a) return;
+        w->text.anchors = a;
+        w->anchor_cap = cap;
+    }
+    fn_anchor_t* a = &w->text.anchors[w->text.anchor_count++];
+    strncpy(a->id, id, sizeof(a->id) - 1);
+    a->id[sizeof(a->id) - 1] = 0;
+    a->off = (!block_level && w->active && w->text.len) ? w->text.len - 1 : w->text.len;
+}
+
+static void add_ref(writer_t* w, size_t off, size_t len) {
+    if (w->text.ref_count >= FN_MAX_REFS) return;
+    if (w->text.ref_count == w->ref_cap) {
+        size_t cap = w->ref_cap ? w->ref_cap * 2 : 16;
+        if (cap > FN_MAX_REFS) cap = FN_MAX_REFS;
+        fn_ref_t* r = heap_caps_realloc(w->text.refs, cap * sizeof(*r), PSRAM_CAPS);
+        if (!r) return;
+        w->text.refs = r;
+        w->ref_cap = cap;
+    }
+    fn_ref_t* r = &w->text.refs[w->text.ref_count++];
+    r->off = off;
+    r->len = len;
+    memcpy(r->id, w->link_id, sizeof(r->id));
+}
+
 esp_err_t html_to_blocks(const char* html, size_t len, html_text_t* out) {
     if (!out) return ESP_ERR_INVALID_ARG;
     *out = (html_text_t){0};
@@ -232,6 +304,15 @@ esp_err_t html_to_blocks(const char* html, size_t len, html_text_t* out) {
     if (len > HTML_TEXT_MAX_BYTES) return ESP_ERR_INVALID_SIZE;
     writer_t w = {0};
     esp_err_t err = ESP_OK;
+    // AJie：正文几乎不会比 HTML 长，一次按输入长度预留，避免倍增 realloc 反复搬家、留下碎片；结尾再收缩。
+    // AJie: text is almost never longer than its HTML, so reserve the input length once instead of doubling
+    // reallocs that copy and fragment PSRAM; shrink to fit at the end.
+    if (len) {
+        size_t guess = len + 64 < HTML_TEXT_MAX_BYTES + 1 ? len + 64 : HTML_TEXT_MAX_BYTES + 1;
+        w.text.utf8 = heap_caps_realloc(NULL, guess, PSRAM_CAPS);
+        if (!w.text.utf8) return ESP_ERR_NO_MEM;
+        w.text_cap = guess;
+    }
     char skip[16] = "";
     bool resume_head = false;
     size_t pos = len >= 3 && memcmp(html, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
@@ -279,6 +360,27 @@ esp_err_t html_to_blocks(const char* html, size_t len, html_text_t* out) {
                     } else skip[0] = 0;
                     continue;
                 }
+                // AJie：记锚点（任何带 id 的元素）和短链接文字（<a href="#id">），供注释弹窗用。
+                // AJie: record anchors (any element with an id) and short link texts (<a href="#id">) for the footnote popup.
+                if (!closing) {
+                    char idv[24];
+                    if (attr_value(html + at, end - at, "id", idv, sizeof(idv))) add_anchor(&w, idv, block_tag(name));
+                    if (name_equal(name, "a") && !self_closing) {
+                        char hv[26];
+                        if (attr_value(html + at, end - at, "href", hv, sizeof(hv)) && hv[0] == '#' && hv[1]) {
+                            w.in_link = true;
+                            w.link_start = w.text.len;
+                            memcpy(w.link_id, hv + 1, sizeof(w.link_id) - 1);
+                            w.link_id[sizeof(w.link_id) - 1] = 0;
+                        } else w.in_link = false;
+                    }
+                } else if (name_equal(name, "a") && w.in_link) {
+                    w.in_link = false;
+                    size_t off = w.link_start, n = w.text.len - w.link_start;
+                    // 开头可能被塞进了一个块分隔换行或空格。/ A block separator newline or a space may have been inserted at the start.
+                    if (n && w.text.utf8 && (w.text.utf8[off] == '\n' || w.text.utf8[off] == ' ')) { ++off; --n; }
+                    if (n > 0 && n <= FN_LINK_MAX) add_ref(&w, off, n);
+                }
                 if (!closing && !self_closing && (name_equal(name, "head") || name_equal(name, "style") || name_equal(name, "script"))) {
                     memcpy(skip, name, sizeof(skip));
                 } else if (!closing && image_tag(name)) {
@@ -321,6 +423,14 @@ esp_err_t html_to_blocks(const char* html, size_t len, html_text_t* out) {
     if (err == ESP_OK) err = reserve_text(&w, 0);
     if (err != ESP_OK) goto fail;
     w.text.utf8[w.text.len] = 0;
+    if (w.text_cap > w.text.len + 1) {
+        char* fit = heap_caps_realloc(w.text.utf8, w.text.len + 1, PSRAM_CAPS);
+        if (fit) w.text.utf8 = fit;
+    }
+    if (w.text.count && w.block_cap > w.text.count) {
+        blk_t* fit = heap_caps_realloc(w.text.blocks, w.text.count * sizeof(*fit), PSRAM_CAPS);
+        if (fit) w.text.blocks = fit;
+    }
     *out = w.text;
     return ESP_OK;
 fail:

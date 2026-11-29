@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AJie 固件 · 在线安装</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { --ink: #000; --paper: #fff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 44px; margin: 0 0 4px; letter-spacing: 1px; }
+  .rule { display: flex; align-items: center; gap: 0; margin: 12px 0 28px; }
+  .rule i { width: 12px; height: 12px; background: var(--ink); display: block; margin-top: -9px; }
+  .rule b { flex: 1; height: 3px; background: var(--ink); }
+  .rule s { width: 104px; height: 15px; border: 2px solid var(--ink); margin-top: -12px;
+            background: repeating-linear-gradient(45deg, var(--ink) 0 3px, var(--paper) 3px 8px); }
+  .card { border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); padding: 22px 24px; margin: 0 6px 28px 0; background: var(--paper); }
+  .dark { background: var(--ink); color: var(--paper); }
+  .bar { background: var(--ink); color: var(--paper); font-weight: 700; padding: 8px 14px; display: flex; justify-content: space-between; margin-bottom: 12px; }
+  .bar span::after { content: "■ ■ ■"; font-size: 10px; letter-spacing: 3px; }
+  ol { margin: 0; padding-left: 22px; }
+  li { margin: 6px 0; }
+  code { background: #eee; padding: 1px 5px; }
+  .dark code { background: #fff; color: #000; }
+  .btn { display: inline-block; background: var(--ink); color: var(--paper); border: 0; font-size: 20px; font-weight: 700;
+         padding: 14px 28px; box-shadow: 6px 6px 0 #888; cursor: pointer; }
+  .warn { border-left: 8px solid var(--ink); padding: 8px 14px; margin: 14px 0 0; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; }
+  .shots figure { margin: 0; }
+  .shots img { width: 100%; border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); display: block; image-rendering: auto; }
+  .shots figcaption { font-size: 13px; margin-top: 8px; font-weight: 600; }
+  esp-web-install-button[install-unsupported] .unsup { display: block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AJie</h1>
+  <div>小纸 Pico 阅读器固件 · 版本 <b id="ver">0.12.1</b></div>
+  <div class="rule"><i></i><b></b><s></s></div>
+
+  <section class="card">
+    <div class="bar">在线安装<span></span></div>
+    <ol>
+      <li>用 USB 数据线把小纸 Pico 连到电脑，并唤醒设备（屏幕亮着、没有关机）。</li>
+      <li>用电脑上的 <b>Chrome</b> 或 <b>Edge</b> 打开本页（需要 Web Serial，手机和 Safari、Firefox 不支持）。</li>
+      <li>点下面的按钮，选择 <code>USB JTAG/serial debug unit</code> 或 <code>usbmodem</code> 端口，按提示安装。</li>
+      <li>装完设备会自动重启进入 AJie。</li>
+    </ol>
+    <p style="margin:22px 0 4px">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" class="btn">连接设备并安装</button>
+        <span slot="unsupported">这个浏览器不支持网页安装，请用电脑上的 Chrome 或 Edge。</span>
+        <span slot="not-allowed">网页安装需要 HTTPS 页面。</span>
+      </esp-web-install-button>
+    </p>
+    <div class="warn">安装只写引导程序、分区表、程序、启动槽和资源镜像五段，<b>不会擦除</b>设备里的书、阅读进度、Wi-Fi 和设置。安装过程中不要拔线。</div>
+  </section>
+
+  <section class="card dark">
+    <div class="bar" style="background:#fff;color:#000">已经在用 AJie？<span></span></div>
+    以后升级不用连电脑：打开设备上的「传书」，在手机或电脑浏览器里进入传书网页 →「设备」→「固件升级」，上传 <code>firmware/AJie-0.12.1-app.bin</code>，设备会自动重启进新版本，新版本起不来会自动回到旧版本。字体变了的版本还要再传一次资源镜像 <code>firmware/AJie-0.12.1-assets.bin</code>；从 0.7.x 升级必须两个都传（先传程序，设备显示 “Assets missing” 提示页后再传资源），或者直接用上面的网页安装。
+  </section>
+
+  <h2>界面预览</h2>
+  <div class="rule"><i></i><b></b><s></s></div>
+  <div class="shots">
+    <figure><img src="preview/01-home.png" alt="首页"><figcaption>首页</figcaption></figure>
+    <figure><img src="preview/02-shelf.png" alt="书架"><figcaption>书架</figcaption></figure>
+    <figure><img src="preview/03-panel.png" alt="下拉面板"><figcaption>下拉面板</figcaption></figure>
+    <figure><img src="preview/04-widgets.png" alt="小组件"><figcaption>小组件</figcaption></figure>
+    <figure><img src="preview/05-widgets-world.png" alt="世界时钟"><figcaption>世界时钟 · 月相</figcaption></figure>
+    <figure><img src="preview/06-settings.png" alt="设置"><figcaption>设置</figcaption></figure>
+    <figure><img src="preview/07-fonts.png" alt="字体"><figcaption>阅读 / 系统字体</figcaption></figure>
+    <figure><img src="preview/08-stats.png" alt="阅读统计"><figcaption>阅读统计</figcaption></figure>
+    <figure><img src="preview/09-saver-calendar.png" alt="屏保 日历页"><figcaption>屏保 · 日历页</figcaption></figure>
+    <figure><img src="preview/10-saver-poem.png" alt="屏保 日期诗文"><figcaption>屏保 · 日期诗文</figcaption></figure>
+    <figure><img src="preview/11-saver-cover.png" alt="屏保 书籍封面"><figcaption>屏保 · 书籍封面</figcaption></figure>
+    <figure><img src="preview/12-saver-mosaic.png" alt="屏保 方块拼贴"><figcaption>屏保 · 方块拼贴</figcaption></figure>
+  </div>
+</main>
+</body>
+</html>

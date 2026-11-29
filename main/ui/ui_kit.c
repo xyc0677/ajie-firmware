@@ -10,6 +10,8 @@
 
 #include "ui_kit.h"
 
+#include "ajie_ui.h"
+
 #include <string.h>
 
 #include "datamatrix.h"
@@ -249,6 +251,14 @@ bool ui_rect_hit(EpdRect rect, uint16_t x, uint16_t y) {
         && (int)y >= rect.y && (int)y < rect.y + rect.height;
 }
 
+// 触控命中区不小于 UI_HIT_MIN：小于它的一边按中心外扩（只放大命中，不改视觉）。相邻小目标别用（会重叠）。
+// Touch hit area at least UI_HIT_MIN: a side shorter than it grows around the center (hit only, visuals unchanged).
+bool ui_rect_hit_pad(EpdRect rect, uint16_t x, uint16_t y) {
+    if (rect.width < UI_HIT_MIN) { rect.x -= (UI_HIT_MIN - rect.width) / 2; rect.width = UI_HIT_MIN; }
+    if (rect.height < UI_HIT_MIN) { rect.y -= (UI_HIT_MIN - rect.height) / 2; rect.height = UI_HIT_MIN; }
+    return ui_rect_hit(rect, x, y);
+}
+
 EpdRect ui_grid_rect(int col, int cols, int row, int y0, int h) {
     const int width = epd_rotated_display_width();
     const int gap = UI_GAP;
@@ -317,8 +327,10 @@ EpdRect ui_content_refresh_area(void) {
 }
 
 void ui_hairline(uint8_t* framebuffer, int y, int x, int w, uint8_t color) {
+    // 黑色实线 2 px，压在行底（y 是行底最后一行，向上多画 1 px）。/ Solid black 2 px ending at the row's last line (one extra px above).
+    (void)color;
     epd_fill_rect(
-        (EpdRect){ .x = x, .y = y, .width = w, .height = 1 }, color, framebuffer
+        (EpdRect){ .x = x, .y = y - 1, .width = w, .height = 2 }, AJ_INK, framebuffer
     );
 }
 
@@ -410,9 +422,9 @@ int ui_draw_header_skel(
             .height = UI_HEADER_RULE_Y,
         });
     }
-    ui_hairline(
-        framebuffer, UI_HEADER_RULE_Y, UI_MARGIN, ui_content_width(), UI_GRAY_BLACK
-    );
+    // AJie：页头横线加粗，方块风格 4px、简约 2px。/ AJie: thicker header rule, 4px Blocks / 2px Simple.
+    epd_fill_rect((EpdRect){ UI_MARGIN, UI_HEADER_RULE_Y - 1, ui_content_width(), aj_style() == 0 ? 4 : 2 },
+                  UI_GRAY_BLACK, framebuffer);
     return UI_CONTENT_TOP;
 }
 
@@ -424,6 +436,12 @@ int ui_draw_header(
 }
 
 int ui_draw_section(uint8_t* framebuffer, int y, const char* title) {
+    // AJie：方块风格画黑底白字条，高度与原样一致。/ AJie: Blocks style draws a black bar of the same height.
+    if (aj_style() == 0) {
+        epd_fill_rect((EpdRect){ UI_MARGIN, y - 4, ui_content_width(), UI_PX_SECTION + 14 }, UI_GRAY_BLACK, framebuffer);
+        ui_text(framebuffer, UI_MARGIN + 14, y + 1, UI_PX_SECTION - 4, title, EPD_DRAW_ALIGN_LEFT, true);
+        return y + UI_PX_SECTION + 18;
+    }
     ui_text(
         framebuffer, UI_MARGIN, y, UI_PX_SECTION, title,
         EPD_DRAW_ALIGN_LEFT, false
@@ -448,7 +466,7 @@ int ui_draw_row(
         );
     }
     ui_hairline(
-        framebuffer, y + UI_ROW_H - 1, UI_MARGIN, ui_content_width(), UI_GRAY_LIGHT
+        framebuffer, y + UI_ROW_H - 1, UI_MARGIN, ui_content_width(), AJ_LINE
     );
     return y + UI_ROW_H;
 }
@@ -485,7 +503,7 @@ int ui_draw_row2(
     }
     ui_hairline(
         framebuffer, y + UI_ROW_H_SM - 1, UI_MARGIN, ui_content_width(),
-        UI_GRAY_LIGHT
+        AJ_LINE
     );
     return y + UI_ROW_H_SM;
 }
@@ -504,27 +522,41 @@ int ui_draw_hero(
     return y + UI_PX_HERO + 10;
 }
 
+// AJie：按钮按主题画；选中为黑底白字。/ AJie: themed button; selected is white on black.
 void ui_draw_button(
     uint8_t* framebuffer, EpdRect rect, const char* label, bool on
 ) {
-    ui_draw_choice_round_rect(framebuffer, rect, UI_BTN_RADIUS, on);
+    const bool blocks = aj_style() == 0;
+    const int sh = blocks && rect.height >= 60 ? 5 : 0;
+    EpdRect b = { rect.x, rect.y, rect.width - sh, rect.height - sh };
+    if (sh) {
+        epd_fill_rect((EpdRect){ b.x + b.width, b.y + sh, sh, b.height }, UI_GRAY_BLACK, framebuffer);
+        epd_fill_rect((EpdRect){ b.x + sh, b.y + b.height, b.width, sh }, UI_GRAY_BLACK, framebuffer);
+    }
+    const int rad = blocks ? 0 : UI_BTN_RADIUS;
+    if (on) aj_round_fill(framebuffer, b, rad, AJ_INK);
+    else {
+        aj_round_fill(framebuffer, b, rad, AJ_WHITE);
+        aj_round_stroke(framebuffer, b, rad, blocks ? 3 : 2, AJ_INK);
+    }
     ui_text_vc(
-        framebuffer, rect.x + rect.width / 2, rect.y + rect.height / 2,
-        UI_PX_BTN, label, EPD_DRAW_ALIGN_CENTER, false
+        framebuffer, b.x + b.width / 2, b.y + b.height / 2,
+        UI_PX_BTN, label, EPD_DRAW_ALIGN_CENTER, on
     );
 }
 
 void ui_draw_chip(
     uint8_t* framebuffer, EpdRect rect, const char* label, bool on
 ) {
-    if (on) {
-        ui_draw_selected_round_rect(framebuffer, rect, UI_CHIP_RADIUS);
-    } else {
-        ui_draw_round_rect(framebuffer, rect, UI_CHIP_RADIUS, UI_GRAY_LIGHT);
+    const int rad = aj_style() == 0 ? 0 : UI_CHIP_RADIUS;
+    if (on) aj_round_fill(framebuffer, rect, rad, AJ_INK);
+    else {
+        aj_round_fill(framebuffer, rect, rad, AJ_WHITE);
+        aj_round_stroke(framebuffer, rect, rad, 2, AJ_INK);
     }
     ui_text_vc(
         framebuffer, rect.x + rect.width / 2, rect.y + rect.height / 2,
-        UI_PX_LABEL_SM, label, EPD_DRAW_ALIGN_CENTER, false
+        UI_PX_LABEL_SM, label, EPD_DRAW_ALIGN_CENTER, on
     );
 }
 

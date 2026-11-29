@@ -100,3 +100,14 @@ void continuous_du_mark_diff(
 /// 扫描一个相位，area 为物理坐标矩形。只有剩余相位非零的像素会被驱动。
 /// / Scan one phase over a physical rect. Only pixels with leftover phases are driven.
 enum EpdDrawError continuous_du_scan(EpdiyHighlevelState* hl, EpdRect area);
+
+/// AJie 水波纹：把 from→to 的差异像素（两边落在 8 的不同侧）按到 (cx,cy) 的距离错开起始，
+/// 每个像素连续驱动 phases 个相位；波前（刚开始驱动的像素）是半程灰，过后收敛成纯黑/纯白。
+/// 共 delay_steps + phases 次扫描。to/from 都是 4bpp 原生帧缓冲（epd_width() x epd_height()）。
+/// 不碰 hl->front_fb/back_fb，调用方扫描完自己同步 back_fb。返回已扫描次数（<0 出错），*err 返回最后一次绘制错误。
+/// / AJie ripple: pixels differing between from and to (on different sides of 8) start staggered by their distance
+/// to (cx,cy) and are then driven for `phases` consecutive phases; the wavefront is half-way gray, behind it pixels
+/// settle to pure black/white. delay_steps + phases scans in all. Leaves front_fb/back_fb alone; the caller syncs back_fb.
+int continuous_du_ripple(EpdiyHighlevelState* hl, const uint8_t* to, const uint8_t* from, int cx, int cy,
+                         int delay_steps, int phases, enum EpdDrawError* err);
+

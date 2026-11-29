@@ -171,6 +171,15 @@ void read_pico_pmu_drain_events(void);
 /// 抽干事件队列；若有电源键短按返回 true。
 /// / Drain the queue; true if a power-key short press was seen.
 bool read_pico_pmu_take_key_short(void);
+/// AJie：抽队列并返回这次见到的有效短按次数（双击判断用）。/ AJie: drain the queue and return how many valid short presses were seen (for double-click detection).
+int read_pico_pmu_take_key_clicks(void);
+/// AJie：true 时按下（KEY_DOWN）就算一次点击，不等松手的 SHORT。/ AJie: when true a press (KEY_DOWN) counts as a click, without waiting for the release SHORT.
+void read_pico_pmu_set_click_on_down(bool on);
+/// AJie：最近两次按下事件（PMU 时钟）的间隔，毫秒；不足两次返回很大的数。/ AJie: gap between the last two key-down events (PMU clock), ms; huge when fewer than two.
+int read_pico_pmu_click_gap_ms(void);
+/// AJie：上次抽队列时见过长按（KEY_LONG）就返回 true 并清掉；本身不读 I2C。
+/// / AJie: true (and cleared) if the last drain saw a long press (KEY_LONG); no I2C of its own.
+bool read_pico_pmu_take_key_long(void);
 /// 抽干队列；按下或短按都算唤醒（浅睡常先收到 KEY_DOWN）。
 /// / Drain the queue; KEY_DOWN or SHORT both count as wake (light sleep often sees KEY_DOWN first).
 bool read_pico_pmu_take_key_wakeup(void);

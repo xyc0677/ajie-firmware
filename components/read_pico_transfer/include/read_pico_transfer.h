@@ -40,8 +40,39 @@ typedef struct {
     size_t file_limit; ///< 单文件上限，零表示不限 / Per-file limit, zero means unlimited
     uint64_t (*free_bytes_cb)(void *ctx); ///< 查询可用字节 / Query available bytes
     void *free_bytes_ctx; ///< 回调上下文，stop 前有效 / Callback context valid until stop
-    esp_err_t (*file_changed_cb)(const char *path); ///< 文件提交或删除后清除进度；失败不回滚文件 / Clear progress after commit or deletion; failure never rolls back the file
+    esp_err_t (*file_changed_cb)(const char *path); ///< 文件提交、改名或删除后清除进度；失败不回滚文件 / Clear progress after commit, rename or deletion; failure never rolls back the file
+    const char *screensaver_dir; ///< 可选屏保图片目录；空且根在 /sdcard/ 下时用 /sdcard/screensaver，内置存储禁用 / Optional screensaver directory; NULL with a /sdcard/ root means /sdcard/screensaver, disabled on flash
+    /// AJie：设备设置与统计回调，可为 NULL。在 HTTP 任务里调用，实现方负责线程安全。
+    /// AJie: device settings and stats hooks, may be NULL. Called from the HTTP task; the implementation is thread-safe.
+    const struct read_pico_transfer_hooks_s *hooks;
+    /// AJie：只连 Wi-Fi 不开网页服务（阅读时后台同步用，书文件不会被网页改动）。/ AJie: Wi-Fi only, no web server (background sync while reading).
+    bool no_http;
 } read_pico_transfer_cfg_t;
+
+/// AJie 设备回调。返回的字符串用 malloc 分配，由调用方 free。/ AJie device hooks. Returned strings are malloc'd; the caller frees.
+typedef struct read_pico_transfer_hooks_s {
+    /// 设置的 JSON：{"items":[{"key","label","group","type":"enum|bool|int","value","options":[{"value","label"}],"min","max","step"}]}。
+    /// Settings JSON: {"items":[{"key","label","group","type":"enum|bool|int","value","options":[...],"min","max","step"}]}.
+    char *(*settings_get)(void *ctx);
+    /// 应用一组修改 {"key":value,...}；未知键忽略，越界返回 ESP_ERR_INVALID_ARG。
+    /// Apply changes {"key":value,...}; unknown keys are ignored, out-of-range values return ESP_ERR_INVALID_ARG.
+    esp_err_t (*settings_set)(const char *json, void *ctx);
+    /// 阅读统计 JSON：{"dated","today","week","month","total","pages","finished","streak","best","days":[最近 371 天的分钟，[0] 是今天]}。
+    /// Stats JSON: {"dated","today","week","month","total","pages","finished","streak","best","days":[minutes for the last 371 days, [0] = today]}.
+    char *(*stats_get)(void *ctx);
+    /// 倒数日列表 JSON：{"items":[{"name","date":"YYYY-MM-DD","lunar":bool,"yearly":bool}]}，最多 12 项。
+    /// Countdown list JSON: {"items":[{"name","date":"YYYY-MM-DD","lunar":bool,"yearly":bool}]}, at most 12.
+    char *(*countdown_get)(void *ctx);
+    /// 用整个列表替换（同上格式）；格式错返回 ESP_ERR_INVALID_ARG。/ Replace the whole list (same shape).
+    esp_err_t (*countdown_set)(const char *json, void *ctx);
+    void *ctx;
+    /// AJie 扩展数据（/ajie?k=名字）：name 只含 [a-z0-9_]，最长 24。get 返回 malloc 的 JSON 对象字符串，NULL 为 404；
+    /// set 收到 JSON 正文（最多 TRANSFER_EXT_BODY_MAX 字节，在 PSRAM），ESP_ERR_NOT_FOUND 为未知名字。
+    /// AJie extension data (/ajie?k=name): name is [a-z0-9_], up to 24. get returns a malloc'd JSON object string
+    /// (NULL = 404); set receives a JSON body (up to TRANSFER_EXT_BODY_MAX bytes, in PSRAM); NOT_FOUND = unknown name.
+    char *(*ext_get)(const char *name, void *ctx);
+    esp_err_t (*ext_set)(const char *name, const char *json, size_t len, void *ctx);
+} read_pico_transfer_hooks_t;
 
 typedef struct {
     read_pico_transfer_state_t state; ///< 当前状态 / Current state
@@ -58,6 +89,10 @@ typedef struct {
     unsigned done_count; ///< 成功提交数 / Successfully committed files
     unsigned changed_count; ///< 提交、删除或进度清理重试成功的次数 / Commits, deletions, or successful progress-cleanup retries
     esp_err_t last_error; ///< 最近错误 / Last error
+    /// AJie：本次服务的 4 位升级码，网页上传固件/资源镜像前必须输入（设备屏上显示，防同一局域网他人刷机）。
+    /// AJie: this service's 4-digit update code; the web page must send it before a firmware/assets upload (shown
+    /// on the device screen, so others on the LAN cannot flash the device).
+    char ota_code[8];
 } read_pico_transfer_status_t;
 
 /// 同一控制任务串行启动/停止；重复启动返回状态错误。/ Serialize start/stop on one owner task; repeated start fails.

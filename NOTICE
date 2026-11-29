@@ -1,0 +1,43 @@
+AJie
+Copyright 2026 ajie
+
+This product is a modified derivative of "read_pico_firmware"
+(https://github.com/MindReset/read_pico_firmware), the factory firmware of the
+Read Pico board, which is licensed under the Apache License, Version 2.0 and
+is Copyright 2026 mindreset. Files that originate from that project keep their
+original copyright headers. AJie is not affiliated with or endorsed by
+Shenzhen MindReset Technology Co., Ltd.
+
+本产品是 read_pico_firmware（小纸 Pico / Read Pico 开发板的出厂固件，Apache-2.0，
+版权属 mindreset）的修改衍生版，沿用上游的版权声明。AJie 与深圳 MindReset 无隶属或背书关系。
+
+This product also includes or derives from the following software and data.
+Each part remains under its own license; full details, versions, source URLs and
+open questions are in THIRD_PARTY.md.
+
+  * epdiy, https://github.com/vroland/epdiy
+    LGPL-3.0-or-later (trimmed fork in components/epdiy)
+  * ESP-IDF and Espressif components (cJSON, esp_tinyusb, qrcode, pwm_audio)
+    Apache-2.0 / MIT; TinyUSB, Copyright (c) hathach, MIT;
+    qrcodegen, Copyright (c) Project Nayuki, MIT
+  * CrossMux, https://github.com/0x1abin/crossmux (MIT)
+    Copyright (c) 2025 Dave Allie, (c) 2026 FreeInk,
+    (c) 2026 EEGO A4 Template Firmware contributors,
+    (c) 2025 CrossPoint Reader organization
+    WeRead client, hand-drawn digits, almanac word pools, achievements table,
+    reading-stats rules and KOReader document-id logic are ported from it.
+  * stb_image / stb_truetype, Sean Barrett and contributors
+    (MIT or public domain)
+  * TJpgDec, ChaN (via Espressif esp_jpeg)
+  * pypinyin dictionary data, Copyright (c) 2016 mozillazg, hotoo (MIT)
+  * OpenCC tables, Copyright BYVoid (Apache-2.0)
+  * ChillDuanSans VF, Copyright 2023 ChillType; Source Han Sans,
+    Copyright 2014-2021 Adobe; Figtree, Copyright 2022 The Figtree Project
+    Authors -- SIL Open Font License 1.1. The embedded font is a renamed
+    subset ("Read Pico UI"); see sdcard/fonts/OFL.txt.
+  * jeantimex/Klotski level data (MIT)
+  * chinese-poetry (MIT), chinese-xinhua (MIT), ECDICT (MIT),
+    hanzi-writer-data / Make Me a Hanzi (Arphic Public License),
+    JMdict (EDRDG, CC BY-SA 4.0), open-anki-jlpt-decks (MIT) and Tatoeba
+    (CC BY 2.0 FR) -- used by data files hosted separately in
+    https://github.com/xyc0677/ajie-words

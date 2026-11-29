@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/book-tests
 cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
-    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -ffunction-sections -fdata-sections \
     -Itools/display_host_stubs -Imain -Imain/app \
-    tools/display_host_test.c main/display.c -o build/book-tests/display
+    tools/display_host_test.c main/display.c main/ajie_perf.c -o build/book-tests/display
 build/book-tests/display

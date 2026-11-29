@@ -2,111 +2,1585 @@
 <!--
 SPDX-FileCopyrightText: 2026 mindreset
 SPDX-License-Identifier: Apache-2.0
-双模式传书与热点配网表单；服务器决定容量和凭据是否有效。
-Dual-mode upload and AP provisioning form; the server validates capacity and credentials.
-冻结：逐个发送原始文件，不使用 multipart；仅热点显示配网且不自动断网。
-Frozen: send raw files sequentially without multipart; AP-only provisioning never disconnects automatically.
+AJie 传书：图书、屏保图片、字体、阅读统计与设备（设置、网络、固件升级）五页；服务器决定容量、名字、凭据和固件是否有效。
+AJie transfer: books, screensaver, fonts, reading stats and device (settings, network, firmware update) tabs; the server validates capacity, names, credentials and firmware.
+冻结：逐个发送原始文件，不使用 multipart；仅热点显示配网且不自动断网；无外部资源。
+Frozen: send raw files sequentially without multipart; AP-only provisioning never disconnects automatically; no external resources.
+屏保图片在浏览器内裁成 563x1000 灰度 JPG：宽为奇数，设备解码不降采样且不超过 648x1000。
+Screensaver images are cropped in the browser to 563x1000 gray JPG: the odd width keeps the device decoder at full scale within 648x1000.
 -->
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小纸 Pico · Read Pico</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>AJie 传书</title>
 <style>
-body{font:17px/1.6 system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 24px;color:#222;background:#faf9f5}h1{font-size:28px}button,input{font:inherit;max-width:100%}button{padding:8px 16px;margin:8px 8px 0 0}li{overflow-wrap:anywhere;margin:16px 0}.hint{color:#555}progress{width:100%}small{display:block}button:disabled{opacity:.5}
+:root{--ink:#111;--sub:#5f5f5f;--line:#d6d6d6;--edge:#b8b8b8;--card:#f4f4f4;--bad:#b3261e;--ok:#1d6b35}
+*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:640px;margin:0 auto;padding:24px 16px 56px}
+h1{font-size:30px;line-height:1.2;margin:4px 0 4px;font-weight:700}
+.sub{color:var(--sub);font-size:14px;margin:0}
+.seg{display:flex;gap:4px;background:var(--card);border:1px solid var(--edge);border-radius:999px;padding:4px;margin:20px 0 16px;position:sticky;top:8px;z-index:5;box-shadow:0 0 0 6px var(--bg)}
+.seg button{flex:1;min-width:0;border:0;background:none;border-radius:999px;padding:9px 2px;font:inherit;font-size:15px;color:var(--sub);display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;white-space:nowrap}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.card{background:var(--card);border:1px solid var(--edge);border-radius:20px;padding:18px;margin:0 0 14px}
+.drop{text-align:center;padding:30px 18px 26px;outline:1.5px dashed transparent;outline-offset:-8px;transition:outline-color .15s}
+.drop.over{outline-color:var(--ink)}
+.big{display:inline-block;width:44px;height:44px;border-radius:50%;background:var(--bg);border:1px solid var(--edge);position:relative}
+.big::before{content:"";position:absolute;inset:11px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
+.dt{font-size:17px;font-weight:600;margin-top:10px}
+.dd{color:var(--sub);font-size:13px;margin:2px 0 16px;overflow-wrap:anywhere}
+.btn{-webkit-appearance:none;appearance:none;border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:999px;padding:11px 26px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.btn.ghost{background:var(--bg);color:var(--ink)}
+.btn.wide{display:block;width:100%;margin-top:12px}
+button:disabled,input:disabled,select:disabled{opacity:.4;cursor:default}
+.ic{display:inline-block;width:17px;height:17px;flex:none;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--sub);margin-bottom:10px}
+.head b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+ul{list-style:none;margin:0;padding:0}
+.qi{padding:10px 0;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.qi:first-child{border-top:0}.qi.ok{color:var(--ok)}.qi.bad{color:var(--bad)}
+.qi progress{margin:8px 0 2px}
+.mini{white-space:nowrap;border:0;background:var(--bg);color:var(--ink);border-radius:999px;padding:4px 12px;margin:6px 8px 0 0;font:inherit;font-size:13px;box-shadow:inset 0 0 0 1px var(--mid);cursor:pointer}
+small{display:block;font-size:13px}small.err{color:var(--bad);flex-basis:100%}
+progress{-webkit-appearance:none;appearance:none;display:block;width:100%;height:5px;border:0;border-radius:3px;background:var(--soft);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress-value{background:var(--ink)}progress::-moz-progress-bar{background:var(--ink)}
+#bar{padding:14px 18px;background:var(--bg)}
+#bar .head{margin-bottom:8px}
+.search{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--edge);border-radius:999px;padding:0 6px 0 14px;height:46px;color:var(--sub)}
+.search input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--ink)}
+.search input::-webkit-search-cancel-button{display:none}
+select{-webkit-appearance:none;appearance:none;border:0;background:var(--bg);border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--mid)}
+.tools{display:flex;align-items:center;justify-content:space-between;margin:14px 2px 4px;font-size:14px;color:var(--sub)}
+.book{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:12px 0;border-top:1px solid var(--line)}
+.book .bm{margin:0 4px}.bs{white-space:nowrap}
+.book:first-child{border-top:0}
+.tag{flex:none;width:42px;text-align:center;font-size:11px;font-weight:700;letter-spacing:.5px;border-radius:8px;padding:8px 0;background:var(--bg);border:1px solid var(--edge)}
+.bm{flex:1;min-width:0}.bt{font-weight:600;overflow-wrap:anywhere;line-height:1.35}.bs{color:var(--sub);font-size:13px}
+.ib{flex:none;width:34px;height:34px;border:1px solid var(--edge);border-radius:50%;background:var(--bg);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;font-size:0;cursor:pointer;text-decoration:none}
+.ib::before{content:"";width:18px;height:18px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
+.empty{color:var(--sub);text-align:center;padding:26px 0;font-size:14px}
+.more{display:block;margin:12px auto 0}
+.scope{color:var(--sub);font-size:12px;text-align:center;margin:12px 0 0;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tile{position:relative;aspect-ratio:563/1000;border-radius:12px;overflow:hidden;background:var(--soft)}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile .ib{position:absolute;right:6px;top:6px;width:30px;height:30px;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.tile .ib::before{width:15px;height:15px}
+.frame{width:min(60vw,250px);aspect-ratio:563/1000;margin:4px auto 14px;border-radius:14px;overflow:hidden;background:#ddd;box-shadow:0 0 0 1px var(--line)}
+.frame canvas{width:100%;height:100%;display:block;touch-action:none;filter:grayscale(1);cursor:grab}
+.zoom{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:13px}
+input[type=range]{flex:1;accent-color:var(--ink)}
+.acts{display:flex;gap:10px;margin-top:14px}.acts .btn{flex:1;padding:11px 0}
+.kv>div{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line);font-size:15px}
+.kv>div:first-of-type{border-top:0}.kv span{color:var(--sub)}.kv b{font-weight:600;text-align:right;overflow-wrap:anywhere}
+.kv progress{height:8px;border-radius:4px;margin:4px 0 10px}
+.ct{font-size:13px;color:var(--sub);margin:0 0 8px}
+label{display:block;font-size:13px;color:var(--sub);margin:12px 0 6px}
+.field{width:100%;height:46px;border:0;border-radius:12px;padding:0 14px;font:inherit;font-size:16px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--mid)}
+.row2{display:flex;gap:10px;margin-top:16px}.row2 .btn{flex:1;padding:11px 0}
+#wifiResult{font-size:13px;color:var(--sub);margin:10px 0 0}
+.sr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:12px 0;border-top:1px solid var(--line)}
+.ct+.sr{border-top:0;padding-top:4px}.sl{flex:1;min-width:6em;font-size:15px}.sl small{color:var(--sub)}
+.sr.act .btn{padding:8px 18px;font-size:14px}
+.opts{display:flex;flex-wrap:wrap;gap:3px;background:var(--bg);border:1px solid var(--edge);border-radius:999px;padding:3px}
+.opts button{border:0;background:none;border-radius:999px;padding:6px 12px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+.opts button.on{background:var(--ink);color:var(--bg)}
+.sw{flex:none;position:relative;width:52px;height:30px;padding:0;border:1.5px solid var(--ink);border-radius:999px;background:var(--bg);cursor:pointer}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:var(--ink);transition:left .15s}
+.sw.on{background:var(--ink)}.sw.on::after{left:24px;background:var(--bg)}
+.step{display:flex;align-items:center;background:var(--bg);border:1px solid var(--edge);border-radius:999px}
+.step button{width:40px;height:34px;border:0;background:none;font:inherit;font-size:20px;line-height:1;color:var(--ink);cursor:pointer}
+.step b{min-width:56px;text-align:center;font-size:15px;font-weight:600}
+.tx{display:flex;gap:8px;width:100%}.tx .field{flex:1;height:40px}.tx .mini{margin:0}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;max-width:calc(100% - 32px);background:var(--ink);color:var(--bg);border-radius:999px;padding:10px 20px;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+#toast.bad{background:var(--bad)}
+.nums{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media (min-width:520px){.nums{grid-template-columns:repeat(4,1fr)}}
+.num{background:var(--bg);border:1px solid var(--edge);border-radius:14px;padding:10px 12px}
+.num b{display:block;font-size:19px;line-height:1.3;font-weight:700}.num span{font-size:12px;color:var(--sub)}
+.chart svg{display:block;width:100%;height:auto}
+.legend{display:flex;align-items:center;gap:3px;font-size:12px}.lv{display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid #999}
+.l0{background:#ececec}.l1{background:#c2c2c2}.l2{background:#8c8c8c}.l3{background:#4a4a4a}.l4{background:#111}
+#posterCard{scroll-margin-top:76px}
+.pimg{display:block;width:100%;height:auto;border-radius:12px;background:#e4e4e4;-webkit-touch-callout:default}
+a.btn{text-decoration:none;text-align:center}
+.fwf{font-size:14px;overflow-wrap:anywhere;padding:10px 12px;background:var(--bg);border:1px solid var(--edge);border-radius:12px;margin:0 0 10px}
+.fwf.bad{color:var(--bad)}.dd.bad{color:var(--bad)}.dd.ok{color:var(--ok)}
+#fwBar{height:8px;border-radius:4px;margin:6px 0}
+.checks{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:12px}.checks label{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;color:var(--ink)}
+.checks input{width:18px;height:18px;accent-color:var(--ink)}
+.cd{display:flex;align-items:center;gap:8px;padding:12px 0;border-top:1px solid var(--line)}.cd:first-child{border-top:0}
+.cdn{font-size:26px;font-weight:700;min-width:64px;text-align:right;line-height:1}.cdn small{font-size:12px;font-weight:400;color:var(--sub)}
+.i-book{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7h6'/%3E%3C/svg%3E")}
+.i-img{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='4' width='17' height='16' rx='2.5'/%3E%3Ccircle cx='9' cy='9.5' r='1.6'/%3E%3Cpath d='m4 17 4.5-4.5 3.5 3.5 2.5-2.5 5.5 5'/%3E%3C/svg%3E")}
+.i-font{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20 9.5 4h1L16 20M6.2 14h7.6M17 11.5a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2zm2.6-.5v9'/%3E%3C/svg%3E")}
+.i-dev{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='2.5' width='12' height='19' rx='2.5'/%3E%3Cpath d='M10 18h4'/%3E%3C/svg%3E")}
+.i-up{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15'/%3E%3C/svg%3E")}
+.i-dl{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11M7.5 10.5 12 15l4.5-4.5M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15'/%3E%3C/svg%3E")}
+.i-edit{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16zM14 6l4 4'/%3E%3C/svg%3E")}
+.i-del{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5'/%3E%3C/svg%3E")}
+.i-chart{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h16M7 17v-5M11 17V6M15 17v-8M19 17v-3'/%3E%3C/svg%3E")}
+.i-note{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h12v18H6zM9 8h6M9 12h6M9 16h4'/%3E%3C/svg%3E")}
+.nq{border-left:3px solid var(--ink);padding:2px 0 2px 10px;margin:10px 0 0;font-size:14px;overflow-wrap:anywhere}.nq small{display:block;color:var(--sub);font-size:12px;margin-top:3px}
+.i-find{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E")}
+.i-life{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z'/%3E%3C/svg%3E")}
+.i-plan{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='16' rx='2.5'/%3E%3Cpath d='m8 12 3 3 5-6'/%3E%3C/svg%3E")}
+
+.pl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:12px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
+.pl .bt.done{text-decoration:line-through;color:var(--sub)}.pl .bm{min-width:8em}.pre{white-space:pre-wrap}
+.pl>input[type=checkbox]{width:22px;height:22px;accent-color:var(--ink);flex:none;margin:0}
+.pl .mini{margin:0}.late{color:var(--bad);font-weight:600}
+textarea.field{height:auto;min-height:150px;padding:10px 14px;resize:vertical;line-height:1.5}
+select.field{border-radius:12px}
+.i-feed{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8'/%3E%3Ccircle cx='6' cy='18' r='1.6'/%3E%3C/svg%3E")}
+.fd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 0;border-top:1px solid var(--line)}.fd:first-child{border-top:0}
+.fd .bm{min-width:10em}.fd label{display:flex;align-items:center;gap:4px;margin:0;font-size:13px;color:var(--ink)}.fd select{padding:4px 10px;font-size:13px}
+:root{--bg:#fff;--soft:#e2e2e2;--mid:#8a8a8a}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--ink:#f1f1f1;--sub:#a9a9a9;--line:#2e2e2e;--edge:#454545;--card:#1b1b1b;--soft:#2b2b2b;--mid:#767676;--bad:#ff8f86;--ok:#7bd88f}
+.l0{background:#2b2b2b}.l1{background:#555}.l2{background:#888}.l3{background:#bbb}.l4{background:#f1f1f1}.lv{border-color:#555}
+.frame,.tile{background:#2b2b2b}.pimg{background:#2b2b2b}}
+body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header.top h1{font-size:26px}
+.round{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--edge);background:var(--card);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.round .ic{width:20px;height:20px}
+.lead{color:var(--sub);font-size:14px;margin:0 2px 14px}
+#sub{display:flex;gap:8px;overflow-x:auto;position:sticky;top:0;z-index:6;background:var(--bg);padding:10px 16px 10px;margin:8px -16px 6px;scrollbar-width:none}
+#sub::-webkit-scrollbar{display:none}
+#sub button{flex:none;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--edge);background:var(--bg);color:var(--ink);font:inherit;font-size:15px;cursor:pointer;white-space:nowrap}
+#sub button.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;background:var(--bg);border-top:1px solid var(--edge);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+#dock button{flex:1;min-width:0;min-height:52px;border:0;background:none;color:var(--sub);font:inherit;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:14px;cursor:pointer}
+#dock button .ic{width:22px;height:22px}
+#dock button.on{color:var(--ink);font-weight:700;background:var(--card)}
+@media (min-width:900px){body{padding-bottom:0;padding-left:190px}
+#dock{top:0;right:auto;bottom:auto;height:100%;width:190px;flex-direction:column;justify-content:flex-start;gap:6px;border-top:0;border-right:1px solid var(--edge);padding:92px 12px 12px}
+#dock button{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:0 16px;font-size:16px}
+#sub{margin-left:0;margin-right:0;padding-left:0}}
+.btn,.mini,.ib,.opts button{min-height:44px}.mini{min-height:36px;padding:6px 14px}.ib{width:44px;height:44px}
+.sw{width:56px;height:34px}.sw::after{width:25px;height:25px}.sw.on::after{left:25px}
+.dash{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}
+.dash .num b{font-size:22px}
+.rec{display:flex;align-items:center;gap:12px;margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:14px;background:var(--bg)}
+.rec .bm{min-width:0}.rec progress{margin-top:6px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--ink);color:var(--bg);font-size:14px}
+.banner .mini{background:var(--bg);color:var(--ink);margin:0}
+.task{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.task:first-of-type{border-top:0}
+.task i{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--mid);display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:14px}
+.task.ok i{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.task.ok .tt>div{color:var(--sub);text-decoration:line-through}
+.task .tt{flex:1;min-width:0}.task small{color:var(--sub)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chips button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--edge);background:var(--bg);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.modal{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:16px}
+.modal[hidden]{display:none}
+.sheet{width:100%;max-width:520px;background:var(--bg);color:var(--ink);border-radius:24px;padding:22px 20px 18px;max-height:88vh;overflow:auto}
+.sheet h2{font-size:20px;margin:6px 0 8px}.sheet p{margin:0 0 12px;color:var(--sub);font-size:15px;line-height:1.6}
+.dots{display:flex;gap:6px;justify-content:center;margin:12px 0}.dots i{width:8px;height:8px;border-radius:50%;background:var(--soft)}.dots i.on{background:var(--ink)}
+.big2{width:56px;height:56px;border-radius:50%;border:1px solid var(--edge);display:flex;align-items:center;justify-content:center;background:var(--card)}
+.big2 .ic{width:28px;height:28px}
+.hits button{display:block;width:100%;text-align:left;min-height:52px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:16px;padding:8px 4px;cursor:pointer}
+.hits small{color:var(--sub)}
+details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summary{cursor:pointer;font-weight:600;min-height:28px}details.faq2 p{color:var(--sub);font-size:14px;margin:8px 0 0;line-height:1.6}
+.book .ck{flex:none;width:26px;height:26px;accent-color:var(--ink)}
+.mbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 0;font-size:14px;color:var(--sub)}
+.notes{white-space:pre-wrap;font-size:14px;line-height:1.7;background:var(--bg);border:1px solid var(--edge);border-radius:14px;padding:12px 14px;margin:10px 0}
+.i-help{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.7.4-1.1.9-1.1 1.8M12 17h.01'/%3E%3C/svg%3E")}
+.i-dev2{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1'/%3E%3C/svg%3E")}
+@media (max-width:440px){.seg .ic{display:inline-block}}
+@media (max-width:520px){.book .bm{flex:1 1 calc(100% - 56px)}.book a.ib{margin-left:auto}}
+.tile.ov img{object-fit:contain;background:repeating-conic-gradient(var(--soft) 0 25%,transparent 0 50%) 50%/16px 16px}
+
 </style>
-<h1>小纸 Pico · WiFi 传书</h1>
-<p class="hint">Read Pico · 保持手机与设备在同一网络。支持 TXT / EPUB；同名图书须明确选择替换或跳过。</p>
-<p id="info" role="status">正在查询存储空间…</p>
-<input id="files" aria-label="选择图书" type="file" accept=".txt,.epub" multiple>
-<br><button id="send" disabled>开始上传</button><button id="cancel" disabled>取消当前及剩余队列</button>
-<section><h2>上传字体</h2>
-<p id="fontInfo" class="hint">正在查询字体上传条件…</p>
-<input id="fontFiles" aria-label="选择 TTF 字体" type="file" accept=".ttf" multiple disabled>
-<br><button id="sendFonts" disabled>上传字体</button>
-<p class="hint">请选择有权使用的完整中文 TrueType TTF 字体。上传成功后停止传书，在设备“字体”页选用。字体替换需确认，传书期间设备使用内置字体。</p></section>
-<p class="hint">在设备上停止或离开传书页会中断当前上传；未完成或校验失败的文件不会替换原文件。</p>
-<p id="progressText" role="status"></p><progress id="progress" value="0" max="1"></progress>
-<ul id="results" aria-live="polite"></ul>
-<section><hr><h2>当前存储的图书</h2><p id="scope"></p>
-<form id="searchForm"><input id="search" aria-label="搜索书名" placeholder="书名 / 拼音 / 首字母" maxlength="64"><button id="searchButton">搜索</button></form>
-<p class="hint">支持完整拼音和首字母，英文不区分大小写；ü 可输入 v。</p>
-<p id="listState" role="status"></p><ul id="books"></ul>
-<button id="previous" disabled>上一页</button><button id="next" disabled>下一页</button>
+<div class="wrap">
+<header class="top"><div><h1>AJie 传书</h1><p id="info" class="sub" role="status">正在连接设备…</p></div><button id="sbtn" type="button" class="round" aria-label="搜索功能"><i class="ic i-find"></i></button></header>
+<div id="sub" hidden></div>
+<div id="legacy" hidden><button id="tab-home" type="button" role="tab"></button><button id="tab-books" type="button" role="tab"></button><button id="tab-saver" type="button" role="tab"></button><button id="tab-fonts" type="button" role="tab"></button><button id="tab-stats" type="button" role="tab"></button><button id="tab-notes" type="button" role="tab"></button><button id="tab-plan" type="button" role="tab"></button><button id="tab-feeds" type="button" role="tab"></button><button id="tab-life" type="button" role="tab"></button><button id="tab-device" type="button" role="tab"></button><button id="tab-net" type="button" role="tab"></button><button id="tab-upd" type="button" role="tab"></button><button id="tab-tools" type="button" role="tab"></button><button id="tab-help" type="button" role="tab"></button></div>
+<div id="bar" class="card" hidden>
+<div class="head"><b id="progressText" role="status">准备上传</b><button id="cancel" type="button" class="mini" disabled>全部取消</button></div>
+<progress id="progress" value="0" max="1"></progress>
+</div>
+
+<section id="pane-home">
+<p class="lead">把书传进设备，顺便看看设备现在的状态。</p>
+<div id="taskCard" class="card" hidden><div class="head"><b>新手任务</b><span><span id="taskCount"></span> <button id="taskHide" type="button" class="mini">收起</button></span></div><ul id="tasks"></ul></div>
+<div id="drop" class="card drop">
+<i class="big i-up"></i><div class="dt">拖入或选择图书</div><div id="bookHint" class="dd">TXT / EPUB / 词书 TSV · 可多选</div>
+<button id="send" type="button" class="btn">选择图书</button> <button id="sendDir" type="button" class="btn ghost">选择文件夹</button>
+<input id="dirFiles" aria-label="选择文件夹" type="file" webkitdirectory multiple hidden>
+<input id="files" aria-label="选择图书" type="file" accept=".txt,.epub,.tsv" multiple hidden>
+</div>
+<div id="resultsCard" class="card" hidden><ul id="results" aria-live="polite"></ul></div>
+<div class="card"><div class="head"><b>设备概览</b><button type="button" class="mini" onclick="obOpen()">重看引导</button></div><div id="dash"><p class="dd">正在读取…</p></div></div>
 </section>
-<section id="network" hidden>
-<hr><h2>配置已有 WiFi</h2>
-<p class="hint">使用 2.4 GHz WiFi。保存后热点继续工作；请在设备上选择“已有 WiFi”，再把手机连接到同一网络。</p>
-<p id="saved"></p>
+<section id="pane-books" hidden>
+<p class="lead">设备里的书：搜索、重命名、下载，点“管理”可以批量删除。</p>
+<div class="card">
+<form id="searchForm" class="search" role="search"><i class="ic i-find"></i><input id="search" type="search" aria-label="搜索书名" placeholder="书名 / 拼音 / 首字母" maxlength="64" enterkeyhint="search"><button id="searchButton" class="mini" style="margin:0">搜索</button></form>
+<div class="tools"><span id="listState" role="status">正在读取…</span><button id="manage" type="button" class="mini">管理</button><select id="sort" aria-label="排序"><option value="time">最新</option><option value="name">名称</option><option value="">原始顺序</option></select></div>
+<div id="mbar" class="mbar" hidden><span id="mcount">已选 0 本</span><span><button id="mall" type="button" class="mini">全选/取消</button> <button id="mdel" type="button" class="mini" disabled>删除所选</button></span></div>
+<ul id="books"></ul>
+<button id="more" type="button" class="btn ghost more" hidden>加载更多</button>
+<p id="scope" class="scope"></p>
+</div>
+</section>
+<section id="pane-saver" hidden>
+<p class="lead">休眠时显示的图片；也可以放透明图片，叠在当前页上。</p>
+<div id="saverOff" class="card empty" hidden><i class="big i-img"></i><div class="dt" style="color:var(--ink)">屏保图片需要 TF 卡</div></div>
+<div id="saverOn">
+<div id="saverDrop" class="card drop">
+<i class="big i-img"></i><div class="dt">添加屏保图片</div><div class="dd">裁成竖屏灰度 · 可多选</div>
+<button id="pickSaver" type="button" class="btn">选择图片</button>
+<input id="saverFiles" aria-label="选择图片" type="file" accept="image/*" multiple hidden>
+</div>
+<div id="editor" class="card" hidden>
+<div class="head"><b id="editName"></b><span id="editCount"></span></div>
+<div class="frame"><canvas id="crop" width="563" height="1000" aria-label="拖动调整位置"></canvas></div>
+<div class="zoom"><i class="ic i-find"></i><input id="zoom" type="range" min="1" max="3" step="0.01" value="1" aria-label="缩放"></div>
+<div class="acts"><button id="skipImg" type="button" class="btn ghost">跳过</button><button id="useImg" type="button" class="btn">上传</button></div>
+<button id="useAll" type="button" class="btn ghost wide" hidden>其余居中全部上传</button>
+</div>
+<div id="saverResultsCard" class="card" hidden><ul id="saverResults" aria-live="polite"></ul></div>
+<div class="card"><div class="head"><b id="saverState">屏保图片</b></div><div id="gallery" class="grid"></div></div>
+<div class="card" id="ovCard"><div class="head"><b>透明叠图</b><span id="ovState"></span></div><p class="dd" style="margin:0 0 10px">带透明背景的 PNG（贴纸、签名、线稿）。在设备「设置 → 屏保」选“透明图片”，休眠时就叠在当前页上。</p><div id="ovGrid" class="grid"></div><div class="row2"><button id="ovPick" type="button" class="btn">添加透明图片</button></div><input id="ovFiles" aria-label="选择透明图片" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden></div>
+</div>
+</section>
+<section id="pane-fonts" hidden>
+<p class="lead">上传 TTF 字体，之后在设备「设置 → 字体」里选用。</p>
+<div id="fontDrop" class="card drop">
+<i class="big i-font"></i><div class="dt">上传 TTF 字体</div><div id="fontInfo" class="dd">正在查询…</div>
+<button id="sendFonts" type="button" class="btn" disabled>选择字体</button>
+<input id="fontFiles" aria-label="选择 TTF 字体" type="file" accept=".ttf" multiple hidden disabled>
+</div>
+<div id="fontResultsCard" class="card" hidden><ul id="fontResults" aria-live="polite"></ul></div>
+</section>
+<section id="pane-stats" hidden>
+<p class="lead">阅读时长、近 7 天、热力图，可导出 CSV 和海报。</p>
+<div id="statsOff" class="card empty" hidden><i class="big i-chart"></i><div class="dt" style="color:var(--ink)">此设备不提供阅读统计</div></div>
+<div id="statsOn">
+<div class="card"><div class="head"><b>阅读时长</b><span id="statsState" role="status">正在读取…</span></div><div id="nums" class="nums"></div></div>
+<div id="statsUndated" class="card empty" hidden>设备时间尚未校准，暂无按天数据；联网对时后即可查看。</div>
+<div id="chartCard" class="card" hidden><div class="head"><b>最近 7 天</b><span id="weekSum"></span></div><div id="week" class="chart"></div></div>
+<div id="heatCard" class="card" hidden><div class="head"><b>最近 26 周</b><span class="legend">少<i class="lv l0"></i><i class="lv l1"></i><i class="lv l2"></i><i class="lv l3"></i><i class="lv l4"></i>多</span></div><div id="heat" class="chart"></div></div>
+<div class="row2"><button id="csv" type="button" class="btn ghost" disabled>导出 CSV</button><button id="poster" type="button" class="btn" disabled>生成海报</button></div>
+<div id="posterCard" class="card" hidden><div class="head"><b>阅读票根</b><span class="opts"><button id="pPort" type="button" class="on">竖版</button><button id="pLand" type="button">横版</button></span></div>
+<img id="posterImg" class="pimg" alt="阅读票根海报">
+<p class="dd" style="margin:10px 0 0">iPhone / iPad 若“保存图片”无反应，请长按上方图片选择“存储到照片”。</p>
+<div class="row2"><button id="posterClose" type="button" class="btn ghost">收起</button><a id="posterDl" class="btn" download="ajie-ticket.png" href="#">保存图片</a></div></div>
+</div>
+</section>
+<section id="pane-notes" hidden>
+<p class="lead">在设备上划线或批注后，这里按书列出，可导出。</p>
+<div class="card"><div class="head"><b>书摘与批注</b><span id="notesState" role="status">正在读取…</span></div><p class="dd" style="margin:0">在设备上阅读时长按选词、点「划线」或「批注」，这里按书列出，可导出 Markdown 或 TXT。</p></div>
+<div id="notesList"></div>
+</section>
+<section id="pane-plan" hidden>
+<p class="lead">待办、便签、日程提醒，会同步到设备。</p>
+<div id="planOff" class="card empty" hidden>此设备不支持效率工具</div>
+<div id="focusCard" class="card" hidden><div class="head"><b>番茄钟</b><span>在设备「应用 · 番茄钟」里开始</span></div><div id="focusNums" class="nums"></div></div>
+<div id="tdCard" class="card" hidden><div class="head"><b>待办</b><span id="tdCount"></span></div>
+<ul id="tdList"></ul>
+<form id="tdForm" hidden>
+<label for="tdText">内容（最多 120 字节，约 40 个汉字）</label><input id="tdText" class="field" autocomplete="off" required>
+<label for="tdDue">截止日期（可不填）</label><input id="tdDue" class="field" type="date" min="2000-01-01" max="2099-12-31">
+<div class="row2"><button id="tdCancel" type="button" class="btn ghost">取消</button><button type="submit" class="btn">保存</button></div>
+</form>
+<div id="tdActs" class="row2"><button id="tdClear" type="button" class="btn ghost">清除已完成</button><button id="tdAdd" type="button" class="btn">新增待办</button></div>
+</div>
+<div id="mmCard" class="card" hidden><div class="head"><b>便签</b><span id="mmCount"></span></div>
+<ul id="mmList"></ul>
+<form id="mmForm" hidden>
+<label for="mmText">内容（最多 1000 字节，约 330 个汉字）</label><textarea id="mmText" class="field" rows="6" required></textarea>
+<div class="checks"><label><input id="mmPin" type="checkbox"> 置顶（设备首页便签组件显示第一张）</label></div>
+<div class="row2"><button id="mmCancel" type="button" class="btn ghost">取消</button><button type="submit" class="btn">保存</button></div>
+</form>
+<button id="mmAdd" type="button" class="btn ghost wide">写便签</button>
+</div>
+<div id="rmCard" class="card" hidden><div class="head"><b>日程提醒</b><span id="rmCount"></span></div>
+<ul id="rmList"></ul>
+<form id="rmForm" hidden>
+<label for="rmTitle">标题（最多 48 字节，约 16 个汉字）</label><input id="rmTitle" class="field" autocomplete="off" required>
+<div class="row2" style="margin-top:0"><div style="flex:1"><label for="rmDate">日期</label><input id="rmDate" class="field" type="date" min="2000-01-01" max="2099-12-31" required></div><div style="flex:1"><label for="rmTime">时间</label><input id="rmTime" class="field" type="time" required></div></div>
+<label for="rmRepeat">重复</label><select id="rmRepeat" class="field"><option value="0">不重复</option><option value="1">每天</option><option value="2">每周</option></select>
+<div class="checks"><label><input id="rmOn" type="checkbox" checked> 启用</label></div>
+<div class="row2"><button id="rmCancel" type="button" class="btn ghost">取消</button><button type="submit" class="btn">保存</button></div>
+</form>
+<button id="rmAdd" type="button" class="btn ghost wide">新增提醒</button>
+<p class="dd" style="margin:10px 0 0">到点蜂鸣并在设备上弹出提醒卡，睡眠中也会按时唤醒；夜间勿扰、定时开关机在「设备」页的「效率」里设置。</p>
+</div>
+</section>
+<section id="pane-feeds" hidden>
+<p class="lead">订阅网站、稍后读文章、同步微信读书笔记，都变成设备上的书。</p>
+<div class="card"><div class="head"><b>订阅源</b><span id="fdState" role="status">正在读取…</span></div>
+<p class="dd" style="margin:0 0 6px">每个源每天排成一本 EPUB，放在设备书架「订阅」里。设备每天第一次联网时自动更新，也可以点「立即更新」。</p>
+<ul id="fdList"></ul>
+<form id="fdForm"><label for="fdPreset">预设（允许转载的公开内容）</label><select id="fdPreset" class="field"><option value="">自己填写…</option></select>
+<label for="fdName">名称</label><input id="fdName" class="field" maxlength="40" autocomplete="off" placeholder="例如 少数派">
+<label for="fdUrl">RSS / Atom 地址</label><input id="fdUrl" class="field" type="url" maxlength="380" autocomplete="off" autocapitalize="off" placeholder="https://…/feed" required>
+<div class="row2"><button id="fdAdd" type="submit" class="btn ghost">添加订阅源</button></div></form>
+<div class="sr"><span class="sl">每个源保留期数</span><select id="fdKeep"></select></div>
+<div class="sr"><span class="sl">每天自动更新</span><button id="fdAuto" type="button" class="sw" aria-label="每天自动更新"></button></div>
+<div class="row2"><button id="fdSave" type="button" class="btn ghost">保存设置</button><button id="fdRun" type="button" class="btn">立即更新</button></div>
+<p id="fdBooks" class="scope"></p></div>
+<div class="card"><div class="head"><b>稍后读</b><span id="ltState" role="status"></span></div>
+<p class="dd" style="margin:0 0 6px">粘贴文章网址，设备联网时抓取正文；也可以直接粘贴文字。都会存进书架「稍后读」。</p>
+<label for="ltUrl">文章网址</label><input id="ltUrl" class="field" type="url" maxlength="380" autocomplete="off" autocapitalize="off" placeholder="https://">
+<label for="ltText">或粘贴文字</label><textarea id="ltText" class="field" maxlength="200000" placeholder="第一段会当作书名，也可以在下面填"></textarea>
+<label for="ltTitle">书名（可选）</label><input id="ltTitle" class="field" maxlength="60" autocomplete="off">
+<div class="checks"><label><input id="ltImg" type="checkbox"> 稍后读带插图</label></div>
+<div class="row2"><button id="ltSend" type="button" class="btn">发送到设备</button></div>
+<ul id="ltList"></ul></div>
+<div class="card"><div class="head"><b>微信读书笔记</b><span id="wnState" role="status"></span></div>
+<p class="dd" style="margin:0 0 6px">用设备上已登录的微信读书账号拉取划线和想法，每本书一份 Markdown。</p>
+<button id="wnSync" type="button" class="btn ghost wide">同步笔记</button>
+<ul id="wnList"></ul></div>
+</section>
+<section id="pane-life" hidden>
+<p class="lead">习惯打卡、记账和背单词卡片。</p>
+<div id="lifeOff" class="card empty" hidden>此设备不支持生活工具</div>
+<div id="hbCard" class="card" hidden><div class="head"><b>习惯打卡</b><span id="hbCount"></span></div>
+<ul id="hbList"></ul>
+<div class="tx" style="margin-top:12px"><input id="hbName" class="field" placeholder="习惯名称，如 喝水" maxlength="13" autocomplete="off"><input id="hbGoal" class="field" type="number" min="1" max="20" value="1" style="flex:0 0 76px" aria-label="每日次数"><button id="hbAdd" type="button" class="mini">添加</button></div>
+<div id="hbPre"></div>
+<p class="dd" style="margin:10px 0 0">建议 3–8 个；每日次数大于 1 是计数型（如喝水 8 杯）。在设备「应用 · 习惯打卡」里每天点一下。改名后从零开始记。</p>
+</div>
+<div id="lgCard" class="card" hidden><div class="head"><b>记账本</b><span id="lgSum"></span></div>
+<form id="lgForm">
+<div class="row2" style="margin-top:0"><div style="flex:1"><label for="lgAmt">金额（元）</label><input id="lgAmt" class="field" type="number" min="0.01" max="10000000" step="0.01" inputmode="decimal" required></div><div style="flex:1"><label for="lgCat">分类</label><select id="lgCat" class="field"></select></div></div>
+<div class="row2" style="margin-top:0"><div style="flex:1"><label for="lgDate">日期</label><input id="lgDate" class="field" type="date" min="2000-01-01" max="2099-12-31" required></div><div style="flex:1"><label for="lgNote">备注（约 21 个汉字）</label><input id="lgNote" class="field" maxlength="60" autocomplete="off"></div></div>
+<button type="submit" class="btn wide">记一笔</button>
+</form>
+<div id="lgCats" class="nums" style="margin-top:14px"></div>
+<ul id="lgList"></ul>
+<div class="row2"><button id="lgMore" type="button" class="btn ghost">显示更多</button><button id="lgCsv" type="button" class="btn ghost">导出 CSV</button></div>
+</div>
+<div id="ckCard" class="card"><div class="head"><b>卡片盒</b><span id="ckCount"></span></div>
+<div class="tx"><select id="ckDeck" class="field" aria-label="卡组"></select><button id="ckNew" type="button" class="mini">新建卡组</button></div>
+<ul id="ckList"></ul>
+<div class="tx" style="margin-top:12px"><input id="ckFront" class="field" placeholder="正面（约 20 个汉字）" autocomplete="off"><input id="ckBack" class="field" placeholder="背面" autocomplete="off"><button id="ckAdd" type="button" class="mini">添加</button></div>
+<div class="row2"><button id="ckSave" type="button" class="btn">保存到设备</button><button id="ckImport" type="button" class="btn ghost">导入 .tsv</button><button id="ckExport" type="button" class="btn ghost">导出 .tsv</button></div>
+<input id="ckFile" type="file" accept=".tsv,.txt" hidden>
+<p class="dd" style="margin:10px 0 0">卡组保存在这个浏览器里；“保存到设备”后在设备「应用 · 卡片盒」里按 SM-2 复习（不认识 / 模糊 / 认识）。同名卡组会被替换，改了正面的卡片从头学。</p>
+</div>
+</section>
+<section id="pane-device" hidden>
+<p class="lead">主题、倒数日、书架分类等偏好，改完立刻生效。</p>
+<div id="settings" hidden></div>
+<div id="cdCard" class="card" hidden>
+<div class="head"><b>倒数日</b><span id="cdCount"></span></div>
+<ul id="cdList"></ul>
+<form id="cdForm" hidden>
+<label for="cdName">名称（最多 24 字节）</label><input id="cdName" class="field" maxlength="24" autocomplete="off" required>
+<label for="cdDate">日期</label><input id="cdDate" class="field" type="date" min="1900-01-01" max="2199-12-31" required>
+<div class="checks"><label><input id="cdLunar" type="checkbox"> 农历（按农历月日填写）</label><label><input id="cdYearly" type="checkbox"> 每年重复</label></div>
+<div class="row2"><button id="cdCancel" type="button" class="btn ghost">取消</button><button id="cdOk" type="submit" class="btn">保存</button></div>
+</form>
+<button id="cdAdd" type="button" class="btn ghost wide">新增倒数日</button>
+</div>
+<div id="haCard" class="card" hidden>
+<div class="head"><b>家居实体</b><span id="haCount"></span></div>
+<p class="dd">地址和令牌在上面「Home Assistant」里填；这里添加设备「家居」要显示的实体。</p>
+<ul id="haList"></ul>
+<form id="haForm" hidden>
+<label for="haId">实体 ID</label><input id="haId" class="field" maxlength="63" autocomplete="off" autocapitalize="off" placeholder="sensor.living_room_temperature" required>
+<label for="haName">显示名（可空）</label><input id="haName" class="field" maxlength="39" autocomplete="off">
+<label for="haKind">类型</label><select id="haKind" class="field"><option value="0">传感器</option><option value="1">开关</option><option value="2">天气</option><option value="3">日历</option></select>
+<div class="row2"><button id="haCancel" type="button" class="btn ghost">取消</button><button type="submit" class="btn">保存</button></div>
+</form>
+<button id="haAdd" type="button" class="btn ghost wide">添加实体</button>
+</div>
+<div id="shCard" class="card" hidden>
+<div class="head"><b>书架分类</b><span id="shCount"></span></div>
+<p class="dd">books 下的子文件夹自动成为分类；这里可以起中文名、新建或删除手动分类（文件夹分类只能改名）。</p>
+<ul id="shList"></ul>
+<div class="tx"><input id="shNew" class="field" maxlength="39" placeholder="新分类名" autocomplete="off"><button id="shAdd" type="button" class="mini">新建</button></div>
+</div>
+<div id="usCard" class="card" hidden>
+<div class="head"><b>用户</b><span id="usCount"></span></div>
+<p class="dd">每个用户的阅读进度、统计、成就、书签、习惯分开存。新建、切换、删除在设备「设置 · 用户」里做；这里可以起中文名。</p>
+<ul id="usList"></ul>
+</div>
+<div id="thCard" class="card" hidden>
+<div class="head"><b>主题</b><span>当前用户</span></div>
+<p class="dd">只在方块风格里变化。预设点一下就应用到设备；也可以导出 JSON 分享、导入别人的主题。</p>
+<div id="thPresets" class="checks"></div>
+<label for="thIcon">图标风格</label><select id="thIcon" class="field"><option value="0">线条</option><option value="1">实心</option></select>
+<label for="thDeco">装饰密度</label><select id="thDeco" class="field"><option value="0">简洁</option><option value="1">标准</option><option value="2">丰富</option></select>
+<label for="thClock">首页时钟</label><select id="thClock" class="field"><option value="0">大</option><option value="1">小</option></select>
+<label for="thPoems">开机诗句</label><select id="thPoems" class="field"><option value="0">内置</option><option value="1">自定义</option></select>
+<label for="thPack">屏保图片包（TF 卡 screensaver 下的子文件夹）</label><select id="thPack" class="field"></select>
+<div class="row2"><button id="thExport" type="button" class="btn ghost">导出 JSON</button><button id="thImport" type="button" class="btn ghost">导入 JSON</button></div>
+<input id="thFile" type="file" accept=".json,application/json" hidden>
+<label for="thPoemText">自定义开机诗句（一行一首：直接写句子，或「作者|第一句|第二句」）</label>
+<textarea id="thPoemText" class="field" rows="4" placeholder="海内存知己，天涯若比邻。"></textarea>
+<div class="row2"><button id="thPoemFile" type="button" class="btn ghost">选 TXT 文件</button><button id="thPoemSave" type="button" class="btn">上传诗句</button></div>
+<input id="thPoemPick" type="file" accept=".txt,text/plain" hidden>
+</div>
+</section>
+<section id="pane-net" hidden>
+<p class="lead">存储空间与 Wi-Fi。设备连上家里 Wi-Fi 后，手机和设备要在同一网络。</p>
+<div class="card kv">
+<p class="ct">存储</p><progress id="meter" value="0" max="1"></progress>
+<div><span>位置</span><b id="dStore">—</b></div>
+<div><span>剩余</span><b id="dFree">—</b></div>
+<div><span>总容量</span><b id="dTotal">—</b></div>
+<div><span>单本上限</span><b id="dLimit">—</b></div>
+</div>
+<div class="card kv">
+<p class="ct">网络</p>
+<div><span>连接方式</span><b id="dMode">—</b></div>
+<div><span>已存 Wi-Fi</span><b id="saved">—</b></div>
+<div><span>设备地址</span><b id="dAddr">—</b></div>
+<button id="copyAddr" type="button" class="btn ghost wide">复制设备地址</button>
+</div>
+<div id="network" class="card" hidden>
+<p class="ct">配置已有 Wi-Fi · 2.4 GHz</p>
 <form id="wifiForm">
-<label for="ssid">网络名称（SSID）</label><br><input id="ssid" name="ssid" maxlength="32" autocomplete="off" required><br>
-<label for="password">WiFi 密码（开放网络留空）</label><br><input id="password" name="password" type="password" maxlength="64" autocomplete="new-password"><br>
-<button id="saveWifi" type="submit">保存网络</button>
-<button id="forgetWifi" type="button">遗忘网络</button>
+<label for="ssid">网络名称</label><input id="ssid" class="field" name="ssid" maxlength="32" autocomplete="off" autocapitalize="off" required>
+<label for="password">密码（开放网络留空）</label><input id="password" class="field" name="password" type="password" maxlength="64" autocomplete="new-password">
+<div class="row2"><button id="forgetWifi" type="button" class="btn ghost">遗忘</button><button id="saveWifi" type="submit" class="btn">保存</button></div>
 </form><p id="wifiResult" role="status"></p>
+</div>
 </section>
+<section id="pane-upd" hidden>
+<p class="lead">联网更新固件，先看更新说明再决定；也可以手动上传固件包。</p>
+<div class="card"><div class="head"><b>在线更新</b></div><div id="updBox"><p class="dd">正在读取…</p></div></div>
+<div class="card kv">
+<p class="ct">固件</p>
+<div><span>名称</span><b id="dFw">AJie</b></div>
+<div><span>版本</span><b id="dVer">—</b></div>
+<div><span>运行分区</span><b id="fwSlot">—</b></div>
+<div><span>回滚保护</span><b id="fwRollback">—</b></div>
+<div><span>资源镜像</span><b id="fwAssets">—</b></div>
+</div>
+<div class="card">
+<p class="ct">固件升级</p>
+<p id="fwHint" class="dd" style="margin:0 0 10px">正在查询…</p>
+<div id="fwFile" class="fwf" hidden></div>
+<progress id="fwBar" value="0" max="1" hidden></progress>
+<p id="fwState" class="dd" role="status" style="margin:0"></p>
+<div class="row2"><button id="fwPick" type="button" class="btn ghost" disabled>选择固件或资源 .bin</button><button id="fwGo" type="button" class="btn" hidden>开始升级</button></div>
+<p class="dd" style="margin:10px 0 0">从 0.7.x 升级到这一版必须两个文件都传：先传程序 AJie.bin，设备重启后会显示“资源缺失”提示页，再回到这里上传资源镜像 assets.bin（AJie-x.y.z-assets.bin）。也可以改用网页安装或 USB 刷机，一次写好。</p>
+<input id="fwFiles" aria-label="选择固件" type="file" accept=".bin,application/octet-stream" hidden>
+</div>
+<div class="card">
+<p class="ct">崩溃报告</p>
+<p id="crashInfo" class="dd" style="margin:0 0 10px">正在查询…</p>
+<div class="row2"><button id="crashDl" type="button" class="btn ghost" disabled>下载最近的崩溃报告</button></div>
+</div>
+</section>
+<section id="pane-tools" hidden>
+<p class="lead">备份与恢复、截屏、通知。</p>
+<div id="bkCard" class="card">
+<div class="head"><b>备份与恢复</b></div>
+<p class="dd">下载完整备份：设置、进度、书签书摘、分类、订阅、背单词进度（是否含账号密码见上面「备份」）。上传的备份存到设备 TF 卡，再在设备「应用 → 备份 → 从 TF 卡恢复」里选择。</p>
+<div class="row2"><button id="bkUp" type="button" class="btn ghost">上传备份</button><button id="bkDown" type="button" class="btn">下载备份</button></div>
+<input id="bkFile" type="file" accept=".json,application/json" hidden>
+</div>
+<div class="card">
+<p class="ct">截屏</p>
+<p id="shInfo" class="dd" style="margin:0 0 10px">正在查询…</p>
+<ul id="shList" style="list-style:none;margin:0;padding:0"></ul>
+<img id="shImg" alt="截屏预览" style="width:100%;margin-top:10px;border:1px solid #8a8a8a" hidden>
+<a id="shDl" class="btn ghost wide" style="margin-top:10px" hidden>下载这张截屏</a>
+</div>
+<div class="card">
+<div class="head"><b>通知</b><span><button id="ntClear" type="button" class="mini">全部清除</button></span></div>
+<ul id="ntList" style="list-style:none;margin:0;padding:0"></ul>
+</div>
+</section>
+<section id="pane-help" hidden>
+<p class="lead">三分钟上手，遇到问题先看这里。</p>
+<div class="card"><div class="head"><b>快速开始</b><button type="button" class="mini" onclick="obOpen()">看引导</button></div>
+<ol style="margin:0;padding-left:20px;line-height:1.9;font-size:15px"><li>设备上点「传书」，屏幕会显示一个地址。</li><li>手机或电脑连同一个 Wi-Fi，浏览器打开这个地址。</li><li>在「传书」页选择或拖入 TXT / EPUB。</li><li>传完回设备「图书」里读。</li></ol></div>
+<div class="card"><div class="head"><b>常用入口</b></div><div class="chips">
+<button type="button" onclick="goView('net')">Wi-Fi 与存储</button><button type="button" onclick="goView('fonts')">装字体</button><button type="button" onclick="goView('saver')">换屏保</button><button type="button" onclick="goView('upd')">更新固件</button><button type="button" onclick="goView('tools')">备份</button><button type="button" onclick="goView('stats')">阅读统计</button></div></div>
+<div class="card"><div class="head"><b>常见问题</b></div>
+<details class="faq2"><summary>打不开设备地址怎么办？</summary><p>确认手机和设备在同一个 Wi-Fi；设备热点模式下要先连上设备热点。地址以设备屏幕上显示的为准，通常是 http:// 开头的一串数字。</p></details>
+<details class="faq2"><summary>书传上去了但设备里没看到？</summary><p>设备要退出传书页再进「图书」。只支持 TXT / EPUB（以及 CBZ、PDF 由设备识别）；单本有大小上限，超了页面会提示。</p></details>
+<details class="faq2"><summary>字体怎么装？</summary><p>在「设备 → 字体」上传 TTF，然后到设备「设置 → 字体」里选用。需要插着 TF 卡。</p></details>
+<details class="faq2"><summary>想用自己的屏保图片？</summary><p>「设备 → 屏保与叠图」上传图片，会自动裁成屏幕比例。带透明背景的 PNG 放在“透明叠图”里，再在设备上选屏保“透明图片”。</p></details>
+<details class="faq2"><summary>怎么更新固件？</summary><p>设备连上家里 Wi-Fi 后，到「设备 → 更新」点“检查更新”，看完更新说明再选“立即更新”。也可以手动上传固件包。</p></details>
+<details class="faq2"><summary>数据会丢吗？</summary><p>更新和刷机不会动书库与设置。仍建议偶尔在「设备 → 备份与工具」下载一份备份。</p></details></div>
+</section>
+</div>
+<nav id="dock" aria-label="主导航">
+<button type="button" data-g="send" data-v="home"><i class="ic i-up"></i><span>传书</span></button>
+<button type="button" data-g="shelf" data-v="books"><i class="ic i-book"></i><span>书架</span></button>
+<button type="button" data-g="read" data-v="stats"><i class="ic i-chart"></i><span>阅读</span></button>
+<button type="button" data-g="dev" data-v="device"><i class="ic i-dev2"></i><span>设备</span></button>
+<button type="button" data-g="help" data-v="help"><i class="ic i-help"></i><span>帮助</span></button>
+</nav>
+<div id="ob" class="modal" hidden role="dialog" aria-modal="true" aria-label="新手引导"><div class="sheet"><div id="obBody"></div><div class="row2"><button id="obSkip" type="button" class="btn ghost">跳过</button><button id="obNext" type="button" class="btn">下一步</button></div></div></div>
+<div id="sr" class="modal" hidden role="dialog" aria-modal="true" aria-label="搜索功能"><div class="sheet"><div class="search"><i class="ic i-find"></i><input id="srq" type="search" placeholder="搜功能，比如 字体 / Wi-Fi / 备份" autocomplete="off"><button id="srClose" type="button" class="mini" style="margin:0">关闭</button></div><div id="srHits" class="hits" style="margin-top:10px"></div></div></div>
+<div id="toast" role="status" hidden></div>
 <script>
-const $=id=>document.getElementById(id);let policy,busy=false,cancelled=false,activeXHR=null,page=0,pages=0;
-const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MB':Math.ceil(n/1024)+' KB';
+const $=id=>document.getElementById(id),enc=encodeURIComponent,TABS=['home','books','saver','fonts','stats','notes','plan','feeds','life','device','net','upd','tools','help'],SW=563,SH=1000;
+let policy,busy=false,cancelled=false,activeXHR=null,page=0,pages=0,backlog=[],savers=[],current='home',edit=null,editQueue=[],crop={x:.5,y:.5,z:1},pendingNames=new Set(),searchTimer;
+const size=n=>n>=1073741824?(n/1073741824).toFixed(1).replace(/\.0$/,'')+' GB':n>=1048576?(n/1048576).toFixed(n>=104857600?0:1).replace(/\.0$/,'')+' MB':Math.max(1,Math.ceil(n/1024))+' KB';
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
+const note=(row,message)=>row.append(el('small','err',message));
 async function info(){
   const r=await fetch('/info',{cache:'no-store'});if(!r.ok)throw Error('无法查询存储空间');policy=await r.json();
-  $('info').textContent=(policy.mode==='sta'?'已有 WiFi':'设备热点')+' · 图书上传到'+(policy.is_flash?'内置存储':'TF 卡')+' · 剩余 '+size(policy.free_bytes)+' · 图书单文件'+(policy.file_limit?'上限 '+size(policy.file_limit):'不限大小');
-  $('fontInfo').textContent=policy.fonts_enabled?'字体保存到 TF 卡 '+policy.font_root+' · 单文件上限 '+size(policy.font_limit):'字体需要 TF 卡；请挂载后重新进入传书。';
-  $('fontFiles').disabled=$('sendFonts').disabled=busy||!policy.fonts_enabled;
-  $('network').hidden=policy.mode!=='ap';$('saved').textContent=policy.wifi_configured?'已保存：'+policy.wifi_ssid:'尚未保存网络';
+  const store=policy.is_flash?'内置存储':'TF 卡',mode=policy.mode==='sta'?'已有 Wi-Fi':'设备热点',saver=!!policy.screensaver_enabled;
+  $('info').textContent=mode+' · '+store+'剩余 '+size(policy.free_bytes);
+  $('bookHint').textContent='TXT / EPUB / 词书 TSV'+(policy.file_limit?' · 单本上限 '+size(policy.file_limit):'')+' · 可多选';
+  $('fontInfo').textContent=policy.fonts_enabled?'单个上限 '+size(policy.font_limit)+' · 在设备“字体”页选用':'字体需要 TF 卡；请挂载后重新进入传书。';
+  $('fontFiles').disabled=$('sendFonts').disabled=!policy.fonts_enabled;
+  $('saverOff').hidden=saver;$('saverOn').hidden=!saver;$('pickSaver').disabled=$('saverFiles').disabled=!saver;
+  $('network').hidden=policy.mode!=='ap';$('saved').textContent=policy.wifi_configured?policy.wifi_ssid:'未保存';
+  $('dStore').textContent=store;$('dFree').textContent=size(policy.free_bytes);$('dMode').textContent=mode;
+  $('dTotal').textContent=policy.total_bytes?size(policy.total_bytes):'—';$('meter').max=policy.total_bytes||1;$('meter').value=policy.total_bytes?Math.max(0,policy.total_bytes-policy.free_bytes):0;
+  $('dLimit').textContent=policy.file_limit?size(policy.file_limit):'不限';$('dFw').textContent=policy.firmware||'AJie';$('dVer').textContent=policy.version||'—';
 }
-function lock(value){busy=value;$('send').disabled=$('files').disabled=$('searchButton').disabled=$('previous').disabled=$('next').disabled=value;$('fontFiles').disabled=$('sendFonts').disabled=value||!policy?.fonts_enabled;$('cancel').disabled=!value;document.querySelectorAll('[data-mutate]').forEach(b=>b.disabled=value);if(!value){$('previous').disabled=page<=0;$('next').disabled=page+1>=pages;}}
-function button(parent,label,action){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.mutate='1';b.disabled=busy;b.onclick=action;parent.append(b);return b;}
+function lock(value){busy=value;for(const id of ['searchButton','sort','more','fwGo'])$(id).disabled=value;$('fwPick').disabled=value||!(fw&&fw.next);$('cancel').disabled=!value;document.querySelectorAll('[data-mutate]').forEach(b=>b.disabled=value);}
+function button(parent,label,action){const b=el('button','mini',label);b.type='button';b.dataset.mutate='1';b.disabled=busy;b.onclick=action;parent.append(b);return b;}
+function iconButton(parent,label,icon,action){const b=button(parent,label,action);b.className='ib '+icon;b.title=label;return b;}
 async function request(url,options){const response=await fetch(url,options);let body;try{body=await response.json();}catch(e){throw Error('设备响应无法解析，请检查连接后重试');}return {status:response.status,body};}
-function cleanupButton(row,name){button(row,'重试清理阅读进度',async()=>{if(busy)return;lock(true);try{const r=await request('/books?name='+encodeURIComponent(name)+'&action=retry_progress',{method:'POST'});if(r.status!==200)throw Error(r.body.error||'清理失败');row.textContent=name+'：阅读进度已清理';}catch(e){const note=document.createElement('small');note.textContent=e.message;row.append(note);}finally{lock(false);}});}
-async function loadBooks(){if(new TextEncoder().encode($('search').value).length>64)throw Error('搜索词最多64字节，请缩短后重试');const r=await request('/books?page='+page+'&q='+encodeURIComponent($('search').value));if(r.status!==200)throw Error(r.body.error||'无法读取图书列表');const data=r.body;pages=data.pages;if(page&&page>=pages){page=0;return loadBooks();}$('scope').textContent='仅管理当前上传目标：'+data.root_label+'（'+data.root+'）。另一存储的图书不在此列表中。';$('listState').textContent='共 '+data.total+' 本 · 第 '+(pages?page+1:0)+' / '+pages+' 页';$('books').replaceChildren();for(const item of data.items){const row=document.createElement('li'),title=document.createElement('span'),detail=document.createElement('small');title.textContent=item.name;detail.textContent=size(item.size)+' · '+item.size+' 字节 · '+data.root_label;row.append(title,detail);button(row,'删除',()=>removeBook(item,row));$('books').append(row);}$('previous').disabled=busy||page<=0;$('next').disabled=busy||page+1>=pages;}
-async function removeBook(item,row){if(busy||!confirm('永久删除当前存储中的图书？\n\n'+item.name+'\n'+size(item.size)+'\n\n此操作不可撤销。'))return;lock(true);try{const r=await request('/books?name='+encodeURIComponent(item.name),{method:'DELETE'});if(r.body.progress_cleanup_failed){const notice=document.createElement('li');notice.textContent=item.name+'：'+r.body.error;$('results').append(notice);cleanupButton(notice,r.body.name||item.name);}else if(r.status!==200)throw Error(r.body.error||'删除失败');page=0;await info();await loadBooks();}catch(e){const note=document.createElement('small');note.textContent=e.message;row.append(note);}finally{lock(false);}}
-function upload(file,overwrite,kind='book'){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXHR=xhr;let last=0;xhr.open('PUT',(kind==='font'?'/fonts':'/upload')+'?name='+encodeURIComponent(file.name)+(overwrite?'&overwrite=1':''));xhr.upload.onprogress=e=>{const now=Date.now();if(now-last<250&&e.loaded!==e.total)return;last=now;$('progress').max=e.total||file.size;$('progress').value=e.loaded;$('progressText').textContent=file.name+' · '+size(e.loaded)+' / '+size(e.total||file.size)+(e.loaded===e.total?' · 等待设备保存…':'');};xhr.onload=()=>{activeXHR=null;try{resolve({status:xhr.status,body:JSON.parse(xhr.responseText)});}catch(e){reject(Error('设备响应无法解析，请检查是否已保存'));}};xhr.onerror=()=>{activeXHR=null;reject(Error('网络中断，请检查连接后重试'));};xhr.onabort=()=>{activeXHR=null;reject(Error('已取消；若设备已完成提交，请检查保存结果'));};xhr.send(file);});}
+function cleanupButton(row,name){button(row,'重试清理阅读进度',async()=>{if(busy)return;lock(true);try{const r=await request('/books?name='+enc(name)+'&action=retry_progress',{method:'POST'});if(r.status!==200)throw Error(r.body.error||'清理失败');row.textContent=name+'：阅读进度已清理';}catch(e){note(row,e.message);}finally{lock(false);}});}
+function notice(text,name){const row=el('li','qi bad',text);$('results').append(row);$('resultsCard').hidden=false;cleanupButton(row,name);}
+function day(t){if(!(t>1577836800))return '';const d=new Date(t*1000),p=n=>String(n).padStart(2,'0');return ' · '+d.getUTCFullYear()+'-'+p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate());}
+function bookRow(item){
+  const row=el('li','book'),m=el('div','bm'),a=el('a','ib i-dl','下载');
+  m.append(el('div','bt',item.name),el('div','bs',size(item.size)+day(item.mtime)));
+  row.append(el('span','tag',(item.name.match(/\.(\w+)$/)||['',''])[1].toUpperCase()),m);
+  a.href='/download?name='+enc(item.name);a.download=item.name;a.title='下载';row.append(a);
+  iconButton(row,'重命名','i-edit',()=>renameBook(item,row));iconButton(row,'删除','i-del',()=>removeBook(item,row));
+  return row;
+}
+async function loadBooks(more){
+  const q=$('search').value;if(new TextEncoder().encode(q).length>64)throw Error('搜索词最多64字节，请缩短后重试');
+  const r=await request('/books?page='+page+'&q='+enc(q)+'&sort='+enc($('sort').value||''));if(r.status!==200)throw Error(r.body.error||'无法读取图书列表');
+  const data=r.body;pages=data.pages;if(page&&page>=pages){page=0;return loadBooks();}
+  $('scope').textContent=data.root_label+' · '+data.root;$('listState').textContent=(q?'找到 ':'共 ')+data.total+' 本'+(data.bytes?' · '+size(data.bytes):'');
+  if(!more)$('books').replaceChildren();
+  for(const item of data.items)$('books').append(bookRow(item));
+  if(!data.total)$('books').append(el('li','empty',q?'没有匹配的图书':'还没有图书'));
+  $('more').hidden=page+1>=pages;$('more').disabled=busy;
+}
+function reload(){page=0;return loadBooks().catch(e=>$('listState').textContent=e.message);}
+async function removeBook(item,row){if(busy||!confirm('永久删除当前存储中的图书？\n\n'+item.name+'\n'+size(item.size)+'\n\n此操作不可撤销。'))return;lock(true);try{const r=await request('/books?name='+enc(item.name),{method:'DELETE'});if(r.body.progress_cleanup_failed)notice(item.name+'：'+r.body.error,r.body.name||item.name);else if(r.status!==200)throw Error(r.body.error||'删除失败');page=0;await info();await loadBooks();}catch(e){note(row,e.message);}finally{lock(false);}}
+async function renameBook(item,row){
+  if(busy)return;const dot=item.name.lastIndexOf('.'),ext=item.name.slice(dot),base=item.name.slice(0,dot);
+  let next=prompt('新书名（'+ext.slice(1).toUpperCase()+'）',base);if(next==null)return;next=next.trim();if(!next||next===base)return;
+  if(/[\/\\:*?"<>|\x00-\x1f\x7f]/.test(next)||next.startsWith('.')||next.endsWith('.')||next.includes('..'))return note(row,'书名不能含 / \\ : * ? " < > |，不能以点开头或结尾');
+  const name=next+ext;if(new TextEncoder().encode(name).length>120)return note(row,'书名太长，请缩短');
+  lock(true);
+  try{const r=await request('/books?name='+enc(item.name)+'&action=rename&to='+enc(name),{method:'POST'});
+    if(r.body.progress_cleanup_failed)notice(name+'：已改名，但'+(r.body.error||'阅读进度清理失败'),r.body.name||name);else if(r.status!==200)throw Error(r.body.error||'改名失败');
+    page=0;await loadBooks();}catch(e){note(row,e.message);}finally{lock(false);}
+}
+function upload(file,overwrite,kind='book',bar){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();activeXHR=xhr;let last=0;xhr.open('PUT',(kind==='font'?'/fonts':kind==='saver'?'/screensaver':'/upload')+'?name='+enc(file.name)+(overwrite?'&overwrite=1':''));xhr.upload.onprogress=e=>{const now=Date.now();if(now-last<250&&e.loaded!==e.total)return;last=now;const total=e.total||file.size;$('progress').max=total;$('progress').value=e.loaded;if(bar){bar.max=total;bar.value=e.loaded;}$('progressText').textContent=file.name+' · '+size(e.loaded)+' / '+size(total)+(e.loaded===total?' · 等待设备保存…':'');};xhr.onload=()=>{activeXHR=null;try{resolve({status:xhr.status,body:JSON.parse(xhr.responseText)});}catch(e){reject(Error('设备响应无法解析，请检查是否已保存'));}};xhr.onerror=()=>{activeXHR=null;reject(Error('网络中断，请检查连接后重试'));};xhr.onabort=()=>{activeXHR=null;reject(Error('已取消；若设备已完成提交，请检查保存结果'));};xhr.send(file);});}
 async function run(items){
-  if(busy)return;cancelled=false;lock(true);
+  if(busy){backlog.push(...items);return;}
+  cancelled=false;lock(true);$('bar').hidden=false;
   for(let i=0;i<items.length;i++){
-    const {file,row,kind='book'}=items[i],font=kind==='font';
+    // AJie 背单词：.tsv 词书改名 *.words.txt 走图书上传，设备进“背单词”时搬到 words 文件夹。/ Word books ride the book upload.
+    if((items[i].kind||'book')==='book'&&/\.tsv$/i.test(items[i].file.name))items[i].file=new File([items[i].file],items[i].file.name.replace(/\.tsv$/i,'.words.txt'),{type:'text/plain'});
+    const it=items[i],{file,row,kind='book'}=it,font=kind==='font',saver=kind==='saver',what=font?'字体':saver?'图片':'图书';
     const retry=()=>run([{file,row,kind}]);
-    if(cancelled){row.textContent=file.name+'：未上传（队列已取消）';button(row,'重试此文件',retry);continue;}
+    row.className='qi';
+    if(cancelled||it.skip){row.textContent=file.name+(it.skip?'：已移除':'：未上传（队列已取消）');button(row,'重试此文件',retry);continue;}
     row.textContent=file.name+'：检查文件…';
     try{
-      await info();if(cancelled)throw Error('已取消');
+      await info();if(cancelled||it.skip)throw Error('已取消');
       if(font&&!policy.fonts_enabled)throw Error('字体需要 TF 卡，请挂载后重新进入传书');
-      if(!(font?/\.ttf$/i:/\.(txt|epub)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':'图书仅支持 TXT / EPUB');
+      if(saver&&!policy.screensaver_enabled)throw Error('屏保图片需要 TF 卡');
+      if(!(font?/\.ttf$/i:saver?/\.(jpe?g|png)$/i:/\.(txt|epub)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':saver?'屏保仅支持 JPG / PNG':'图书仅支持 TXT / EPUB');
       if(!file.size)throw Error('文件为空');
-      const limit=font?policy.font_limit:policy.file_limit;
+      const limit=font?policy.font_limit:saver?policy.screensaver_limit:policy.file_limit;
       if(limit&&file.size>limit)throw Error('超过单文件上限');
       if(file.size>policy.free_bytes)throw Error('剩余空间不足（替换也须暂存完整新文件）');
-      const existing=await request((font?'/fonts':'/books')+'?name='+encodeURIComponent(file.name));
       let overwrite=false;
-      if(existing.status===200){
-        overwrite=confirm('同名'+(font?'字体':'图书')+'已存在：\n\n'+file.name+'\n\n确定：'+(font?'替换字体':'替换并清除旧阅读进度')+'\n取消：跳过此文件');
-        if(!overwrite){row.textContent=file.name+'：已跳过';continue;}
-      }else if(existing.status!==404)throw Error(existing.body.error||'无法检查文件');
-      if(cancelled)throw Error('已取消');
+      if(!saver){
+        const existing=await request((font?'/fonts':'/books')+'?name='+enc(file.name));
+        if(existing.status===200){
+          overwrite=confirm('同名'+what+'已存在：\n\n'+file.name+'\n\n确定：'+(font?'替换字体':'替换并清除旧阅读进度')+'\n取消：跳过此文件');
+          if(!overwrite){row.textContent=file.name+'：已跳过';continue;}
+        }else if(existing.status!==404)throw Error(existing.body.error||'无法检查文件');
+      }
+      if(cancelled||it.skip)throw Error('已取消');
       row.textContent=file.name+'：上传中（'+(i+1)+' / '+items.length+'）';
-      let r=await upload(file,overwrite,kind);
+      const bar=el('progress'),stop=el('button','mini','取消');bar.max=file.size;bar.value=0;stop.type='button';stop.onclick=()=>{it.skip=true;if(activeXHR)activeXHR.abort();};row.append(bar,stop);
+      let r=await upload(file,overwrite,kind,bar);
       if(r.status===409&&!cancelled){
-        if(confirm('文件刚刚发生变化：'+file.name+'\n确定替换？取消则跳过。'))r=await upload(file,true,kind);
+        if(confirm('文件刚刚发生变化：'+file.name+'\n确定替换？取消则跳过。'))r=await upload(file,true,kind,bar);
         else{row.textContent=file.name+'：已跳过';continue;}
       }
-      if(r.body.progress_cleanup_failed){row.textContent=file.name+'：'+r.body.error+(r.body.warning?' · '+r.body.warning:'');cleanupButton(row,r.body.name||file.name);}
+      if(r.body.progress_cleanup_failed){row.className='qi bad';row.textContent=file.name+'：'+r.body.error+(r.body.warning?' · '+r.body.warning:'');cleanupButton(row,r.body.name||file.name);}
       else if(r.status!==200)throw Error(r.body.error||'上传失败');
-      else row.textContent=file.name+'：已保存'+(font?'；停止传书后在设备“字体”页选用':'')+(r.body.warning?' · '+r.body.warning:'');
-    }catch(e){row.textContent=file.name+'：'+e.message;button(row,'重试此文件',retry);}
+      else{row.className='qi ok';row.textContent=file.name+'：已保存'+(font?'；停止传书后在设备“字体”页选用':'')+(r.body.warning?' · '+r.body.warning:'');}
+    }catch(e){row.className='qi bad';row.textContent=file.name+'：'+e.message;button(row,'重试此文件',retry);}
   }
   $('progressText').textContent=cancelled?'队列已取消，请检查已完成项目。':'上传队列已结束，请查看每个文件的结果。';
-  try{page=0;await info();await loadBooks();}catch(e){$('listState').textContent=e.message;}lock(false);
+  try{page=0;await info();await loadBooks();if(items.some(x=>x.kind==='saver'))await loadSavers();}catch(e){$('listState').textContent=e.message;}lock(false);
+  if(backlog.length)run(backlog.splice(0));
 }
-function queueFiles(id,kind){const files=[...$(id).files];if(!files.length)return;const items=files.map(file=>{const row=document.createElement('li');row.textContent=file.name+'：排队中';$('results').append(row);return {file,row,kind};});run(items);}
-$('send').onclick=()=>queueFiles('files','book');
-$('sendFonts').onclick=()=>queueFiles('fontFiles','font');
-$('cancel').onclick=()=>{cancelled=true;if(activeXHR)activeXHR.abort();};
-$('searchForm').onsubmit=e=>{e.preventDefault();if(busy)return;page=0;loadBooks().catch(e=>$('listState').textContent=e.message);};
-$('previous').onclick=()=>{if(busy||page<=0)return;--page;loadBooks().catch(e=>$('listState').textContent=e.message);};
-$('next').onclick=()=>{if(busy||page+1>=pages)return;++page;loadBooks().catch(e=>$('listState').textContent=e.message);};
-info().then(()=>{lock(false);return loadBooks();}).catch(e=>$('info').textContent=e.message+'，请刷新重试。');
+function queueRow(file,kind,list){const row=el('li','qi',file.name+'：排队中'),it={file,row,kind},x=el('button','mini','移除');x.type='button';x.onclick=()=>{it.skip=true;row.textContent=file.name+'：已移除';};row.append(x);$(list).append(row);$(list+'Card').hidden=false;return it;}
+function queueFiles(files,kind,list){if(files.length)run(files.map(file=>queueRow(file,kind,list)));}
+function pick(input,kind,list){$(input).onchange=()=>{const files=[...$(input).files];$(input).value='';if(kind)queueFiles(files,kind,list);else addImages(files);};}
+function dropZone(id,handler){const z=$(id);z.ondragenter=z.ondragover=e=>{e.preventDefault();z.className='card drop over';};z.ondragleave=()=>{z.className='card drop';};z.ondrop=e=>{e.preventDefault();z.className='card drop';handler([...e.dataTransfer.files]);};}
+async function loadSavers(){
+  const r=await request('/screensaver');if(r.status!==200)throw Error(r.body.error||'无法读取屏保图片');savers=r.body.items||[];
+  $('saverState').textContent=savers.length?'共 '+(r.body.total||savers.length)+' 张':'还没有屏保图片';
+  $('gallery').replaceChildren();
+  for(const it of savers){const t=el('div','tile'),img=el('img');img.loading='lazy';img.alt=it.name;img.src='/screensaver?name='+enc(it.name)+'&v='+it.size;t.title=it.name+' · '+size(it.size);t.append(img);iconButton(t,'删除','i-del',()=>removeSaver(it));$('gallery').append(t);}
+}
+async function removeSaver(it){if(busy||!confirm('删除这张屏保图片？\n\n'+it.name))return;lock(true);let ok=false;try{const r=await request('/screensaver?name='+enc(it.name),{method:'DELETE'});if(r.status!==200)throw Error(r.body.error||'删除失败');ok=true;}catch(e){$('saverState').textContent=e.message;}finally{lock(false);}if(ok){await loadSavers().catch(e=>$('saverState').textContent=e.message);info().catch(()=>{});}}
+function uniqueName(original){
+  let base=original.replace(/\.[^.]*$/,'').replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g,'_').replace(/\.{2,}/g,'.').replace(/^[.\s]+|[.\s]+$/g,''),cut='';
+  for(const ch of base){if(new TextEncoder().encode(cut+ch).length>100)break;cut+=ch;}base=cut||'image';
+  const taken=new Set(savers.map(s=>s.name.toLowerCase()));let name=base+'.jpg',n=2;
+  while(taken.has(name.toLowerCase())||pendingNames.has(name.toLowerCase()))name=base+'-'+(n++)+'.jpg';
+  pendingNames.add(name.toLowerCase());return name;
+}
+const clamp=v=>Math.min(1,Math.max(0,v));
+function geometry(){const iw=edit.img.naturalWidth,ih=edit.img.naturalHeight;let w=iw,h=iw*SH/SW;if(h>ih){h=ih;w=ih*SW/SH;}w/=crop.z;h/=crop.z;return [(iw-w)*crop.x,(ih-h)*crop.y,w,h,iw,ih];}
+function drawCrop(canvas,gray){
+  const c=canvas.getContext('2d'),[sx,sy,w,h]=geometry();c.fillStyle='#fff';c.fillRect(0,0,SW,SH);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(edit.img,sx,sy,w,h,0,0,SW,SH);
+  if(gray){const d=c.getImageData(0,0,SW,SH),p=d.data;for(let i=0;i<p.length;i+=4){const v=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8;p[i]=p[i+1]=p[i+2]=v;}c.putImageData(d,0,0);}
+}
+function exportImage(){return new Promise((resolve,reject)=>{const c=el('canvas');c.width=SW;c.height=SH;drawCrop(c,true);const go=q=>c.toBlob(b=>{if(!b)return reject(Error('浏览器无法生成 JPG'));if(b.size>(policy.screensaver_limit||2097152)&&q>.5)return go(q-.15);resolve(b);},'image/jpeg',q);go(.85);});}
+function loadImage(file){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(file),img=new Image();img.onload=()=>resolve({img,file,url});img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('无法读取此图片'));};img.src=url;});}
+function imageFailed(file,message){const row=el('li','qi bad',file.name+'：'+message);$('saverResults').append(row);$('saverResultsCard').hidden=false;}
+function editCount(){$('editCount').textContent=editQueue.length?'还有 '+editQueue.length+' 张':'';$('useAll').hidden=!editQueue.length;}
+function addImages(files){if(!policy||!policy.screensaver_enabled)return;editQueue.push(...files);if(edit)editCount();else nextImage();}
+async function nextImage(){
+  if(edit)URL.revokeObjectURL(edit.url);edit=null;
+  while(editQueue.length){const file=editQueue.shift();try{edit=await loadImage(file);break;}catch(e){imageFailed(file,e.message);}}
+  $('editor').hidden=!edit;if(!edit)return;
+  crop={x:.5,y:.5,z:1};$('zoom').value='1';$('editName').textContent=edit.file.name;editCount();drawCrop($('crop'),false);
+}
+async function useImage(){
+  if(!edit)return;const source=edit.file;
+  try{const blob=await exportImage(),file=new File([blob],uniqueName(source.name),{type:'image/jpeg'});run([queueRow(file,'saver','saverResults')]);}catch(e){imageFailed(source,e.message);}
+}
+$('useImg').onclick=async()=>{await useImage();await nextImage();};
+$('skipImg').onclick=()=>nextImage();
+$('useAll').onclick=async()=>{const rest=editQueue.splice(0);await useImage();for(const file of rest){if(edit)URL.revokeObjectURL(edit.url);try{edit=await loadImage(file);crop={x:.5,y:.5,z:1};await useImage();}catch(e){imageFailed(file,e.message);edit=null;}}await nextImage();};
+$('zoom').oninput=()=>{crop.z=+$('zoom').value;if(edit)drawCrop($('crop'),false);};
+let drag=null;
+$('crop').onpointerdown=e=>{if(!edit)return;drag={x:e.clientX,y:e.clientY,cx:crop.x,cy:crop.y};if($('crop').setPointerCapture)$('crop').setPointerCapture(e.pointerId);};
+$('crop').onpointermove=e=>{if(!drag||!edit)return;const [,,w,h,iw,ih]=geometry(),k=w/($('crop').clientWidth||1);crop.x=iw>w+.5?clamp(drag.cx-(e.clientX-drag.x)*k/(iw-w)):.5;crop.y=ih>h+.5?clamp(drag.cy-(e.clientY-drag.y)*k/(ih-h)):.5;drawCrop($('crop'),false);};
+$('crop').onpointerup=$('crop').onpointercancel=()=>{drag=null;};
+function tab(name){current=name;for(const t of TABS){$('tab-'+t).className=t===name?'on':'';$('tab-'+t).ariaSelected=String(t===name);$('pane-'+t).hidden=t!==name;}try{localStorage.setItem('ajie-tab',name);}catch(e){}if(name==='saver'&&policy&&policy.screensaver_enabled)loadSavers().catch(e=>$('saverState').textContent=e.message);if(name==='stats')loadStats().catch(e=>$('statsState').textContent=e.message);if(name==='notes')loadNotes().catch(e=>$('notesState').textContent=e.message);if(name==='plan')loadPlan();if(name==='life')loadLife();if(name==='device'||name==='net'||name==='upd'||name==='tools'){loadSettings().catch(e=>toast(e.message,true));loadCountdown().catch(e=>toast(e.message,true));loadExt().catch(e=>toast(e.message,true));loadFirmware().catch(e=>$('fwHint').textContent=e.message);loadCrash().catch(e=>$('crashInfo').textContent=e.message);loadShots().catch(e=>$('shInfo').textContent=e.message);}if(window.onTab)onTab(name);}
+for(const t of TABS)$('tab-'+t).onclick=()=>tab(t);
+$('send').onclick=()=>$('files').click();$('sendFonts').onclick=()=>$('fontFiles').click();$('pickSaver').onclick=()=>$('saverFiles').click();
+pick('files','book','results');pick('fontFiles','font','fontResults');pick('saverFiles','','');
+dropZone('drop',f=>queueFiles(f,'book','results'));dropZone('fontDrop',f=>{if(policy&&policy.fonts_enabled)queueFiles(f,'font','fontResults');});dropZone('saverDrop',addImages);
+document.ondragover=document.ondrop=e=>e.preventDefault();
+$('cancel').onclick=()=>{cancelled=true;for(const it of backlog.splice(0))it.row.textContent=it.file.name+'：未上传（队列已取消）';if(activeXHR)activeXHR.abort();};
+$('searchForm').onsubmit=e=>{e.preventDefault();if(busy)return;reload();};
+$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(!busy)reload();},350);};
+$('sort').onchange=()=>{if(!busy)reload();};
+$('more').onclick=()=>{if(busy||page+1>=pages)return;++page;loadBooks(true).catch(e=>$('listState').textContent=e.message);};
+/* ---- 提示与复制 / Toast and copy ---- */
+function toast(text,bad){const t=$('toast');t.textContent=text;t.className=bad?'bad':'';t.hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>{t.hidden=true;},bad?3500:1600);}
+function deviceURL(){try{return location.origin||'';}catch(e){return '';}}
+async function copyText(text){
+  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return true;}}catch(e){}
+  try{const t=el('textarea');t.value=text;document.body.append(t);t.select();const ok=document.execCommand('copy');t.remove();return ok;}catch(e){return false;}
+}
+$('dAddr').textContent=deviceURL()||'—';
+$('copyAddr').onclick=async()=>{const url=deviceURL();if(url&&await copyText(url))toast('已复制 '+url);else toast('复制失败，请长按地址手动复制',true);};
+/* ---- 设备设置 / Device settings ---- */
+// 按 /settings 的 items 通用渲染：enum 分段或下拉、bool 开关、int 步进、text 输入、action 按钮；改动即保存。带 reload 的项保存后重读（预设会改别的项）。
+// Render /settings items generically: enum segments or select, bool switch, int stepper, text input, action button; save on change. Items with reload re-read the list after saving (presets change other items).
+const settingTimers={};
+const jsonPost=(url,body,method='POST')=>request(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function loadSettings(){
+  const r=await request('/settings');
+  if(r.status===404){$('settings').hidden=true;$('settings').replaceChildren();return;}
+  if(r.status!==200)throw Error(r.body.error||'无法读取设置');
+  renderSettings(Array.isArray(r.body.items)?r.body.items:[]);
+}
+function renderSettings(items){
+  const groups=new Map();
+  for(const it of items){if(!it||typeof it.key!=='string')continue;const g=it.group||'其他';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(it);}
+  const cards=[];for(const [g,list] of groups){const card=el('div','card');card.append(el('p','ct',g));for(const it of list)card.append(settingRow(it));cards.push(card);}
+  $('settings').replaceChildren(...cards);$('settings').hidden=!cards.length;
+}
+async function saveSetting(key,value,done){
+  try{const r=await jsonPost('/settings',{[key]:value});if(r.status!==200)throw Error(r.body.error||'保存失败');toast(done||'已保存');return true;}
+  catch(e){toast(e.message,true);loadSettings().catch(()=>{});return false;}
+}
+function settingRow(it){
+  const row=el('div','sr'),label=el('div','sl'),name=it.label||it.key;
+  label.append(el('span','',name));if(it.desc)label.append(el('small','',it.desc));
+  if(it.type==='action'){row.className='sr act';row.append(label);const b=el('button','btn ghost',it.button||'执行');b.type='button';b.onclick=async()=>{b.disabled=true;await saveSetting(it.key,true,it.done||'已执行');b.disabled=false;};row.append(b);return row;}
+  row.append(label);
+  if(it.type==='bool'){
+    const sw=el('button','sw'+(it.value?' on':''));sw.type='button';sw.role='switch';sw.title=name;sw.ariaLabel=name;sw.ariaChecked=String(!!it.value);
+    sw.onclick=()=>{const v=sw.ariaChecked!=='true';sw.ariaChecked=String(v);sw.className='sw'+(v?' on':'');saveSetting(it.key,v);};row.append(sw);
+  }else if(it.type==='enum'){
+    const opts=Array.isArray(it.options)?it.options:[];
+    if(opts.length<=4&&opts.reduce((n,o)=>n+String(o.label).length,0)<=12){
+      const seg=el('div','opts');
+      for(const o of opts){const b=el('button',o.value===it.value?'on':'',String(o.label));b.type='button';b.onclick=()=>{if(b.className==='on')return;for(const c of seg.children)c.className=c===b?'on':'';it.value=o.value;saveSetting(it.key,o.value).then(ok=>{if(ok&&it.reload)loadSettings().catch(()=>{});});};seg.append(b);}
+      row.append(seg);
+    }else{
+      const sel=el('select');sel.ariaLabel=name;for(const o of opts){const op=el('option','',String(o.label));op.value=String(o.value);sel.append(op);}sel.value=String(it.value);
+      sel.onchange=()=>{const o=opts.find(x=>String(x.value)===sel.value);if(o)saveSetting(it.key,o.value).then(ok=>{if(ok&&it.reload)loadSettings().catch(()=>{});});};row.append(sel);
+    }
+  }else if(it.type==='int'){
+    const min=Number.isFinite(it.min)?it.min:-Infinity,max=Number.isFinite(it.max)?it.max:Infinity,step=it.step>0?it.step:1,unit=it.unit?' '+it.unit:'';
+    let v=Number(it.value)||0;const box=el('div','step'),minus=el('button','','−'),val=el('b','',v+unit),plus=el('button','','+');
+    minus.type=plus.type='button';minus.ariaLabel='减少'+name;plus.ariaLabel='增加'+name;
+    const edge=()=>{minus.disabled=v<=min;plus.disabled=v>=max;};
+    const bump=d=>{const n=Math.round(Math.min(max,Math.max(min,v+d))*1000)/1000;if(n===v)return;v=n;val.textContent=v+unit;edge();clearTimeout(settingTimers[it.key]);settingTimers[it.key]=setTimeout(()=>saveSetting(it.key,v),500);};
+    minus.onclick=()=>bump(-step);plus.onclick=()=>bump(step);edge();box.append(minus,val,plus);row.append(box);
+  }else if(it.type==='text'){
+    row.className='sr';const wrap=el('div','tx'),input=el('input','field'),b=el('button','mini','保存'),limit=it.maxlength>0?it.maxlength:it.max>0?it.max:32;
+    input.value=it.value==null?'':String(it.value);if(it.secret){input.type='password';input.autocomplete='new-password';}input.placeholder=it.placeholder||'';input.ariaLabel=name;input.maxLength=limit;b.type='button';
+    b.onclick=async()=>{const v=input.value.trim();if(new TextEncoder().encode(v).length>limit)return toast(name+'最多 '+limit+' 字节',true);b.disabled=true;await saveSetting(it.key,v);b.disabled=false;};
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();b.onclick();}};wrap.append(input,b);row.append(wrap);
+  }else row.append(el('span','bs',it.value==null?'':String(it.value)));
+  return row;
+}
+/* ---- 倒数日 / Countdown days ---- */
+// 整表 PUT；公历项按网页日期算距今天数，农历项只显示日期。/ PUT the whole list; solar items count days in the browser, lunar items only show the date.
+let countdowns=[],cdEditing=-1;
+const noon=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate(),12);return x;};
+function parseDay(text){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(text||'');return m?new Date(+m[1],m[2]-1,+m[3],12):null;}
+function countdownDays(item,today=new Date()){
+  const d=parseDay(item.date);if(!d||item.lunar)return null;const t=noon(today);
+  if(item.yearly){const m=d.getMonth(),day=d.getDate(),at=y=>{const x=new Date(y,m,day,12);return x.getMonth()===m?x:new Date(y,m+1,0,12);};let n=at(t.getFullYear());if(n<t)n=at(t.getFullYear()+1);return Math.round((n-t)/864e5);}
+  return Math.round((d-t)/864e5);
+}
+async function loadCountdown(){
+  const r=await request('/countdown');
+  if(r.status===404){$('cdCard').hidden=true;return;}
+  if(r.status!==200)throw Error(r.body.error||'无法读取倒数日');
+  countdowns=(Array.isArray(r.body.items)?r.body.items:[]).map(x=>({name:String(x.name||''),date:String(x.date||''),lunar:!!x.lunar,yearly:!!x.yearly}));
+  $('cdCard').hidden=false;renderCountdown();
+}
+function renderCountdown(){
+  $('cdCount').textContent=countdowns.length+' / 12';$('cdAdd').disabled=countdowns.length>=12;$('cdAdd').hidden=!$('cdForm').hidden;
+  const rows=countdowns.map((it,i)=>{
+    const row=el('li','cd'),m=el('div','bm'),n=countdownDays(it),num=el('div','cdn');
+    const [y,mo,d]=it.date.split('-');
+    m.append(el('div','bt',it.name),el('div','bs',(it.lunar?'农历 '+(+mo)+' 月 '+(+d)+' 日':it.date)+(it.yearly?' · 每年':'')+(it.lunar&&!it.yearly?' · '+y:'')));
+    if(n!=null){num.append(String(Math.abs(n)),el('small','',n>0?' 天后':n<0?' 天前':''));if(n===0)num.textContent='今天';}
+    row.append(m,num);iconButton(row,'编辑','i-edit',()=>editCountdown(i));iconButton(row,'删除','i-del',()=>removeCountdown(i));return row;
+  });
+  if(!rows.length)rows.push(el('li','empty','还没有倒数日'));
+  $('cdList').replaceChildren(...rows);
+}
+async function saveCountdown(list){
+  try{const r=await jsonPost('/countdown',{items:list},'PUT');if(r.status!==200)throw Error(r.body.error||'保存失败');countdowns=list;toast('已保存');return true;}
+  catch(e){toast(e.message,true);return false;}
+  finally{renderCountdown();}
+}
+function editCountdown(i){
+  cdEditing=i;const it=i>=0?countdowns[i]:{name:'',date:'',lunar:false,yearly:false};
+  $('cdName').value=it.name;$('cdDate').value=it.date;$('cdLunar').checked=it.lunar;$('cdYearly').checked=it.yearly;
+  $('cdForm').hidden=false;$('cdAdd').hidden=true;
+}
+function closeCountdown(){cdEditing=-1;$('cdForm').hidden=true;renderCountdown();}
+async function submitCountdown(){
+  const name=$('cdName').value.trim(),date=$('cdDate').value,len=new TextEncoder().encode(name).length;
+  if(!name||len>24)return toast('名称须为 1–24 字节（约 8 个汉字）',true);
+  if(!parseDay(date))return toast('请选择日期',true);
+  const item={name,date,lunar:!!$('cdLunar').checked,yearly:!!$('cdYearly').checked},list=countdowns.slice();
+  if(cdEditing>=0)list[cdEditing]=item;else{if(list.length>=12)return toast('最多 12 项',true);list.push(item);}
+  if(await saveCountdown(list))closeCountdown();
+}
+async function removeCountdown(i){const it=countdowns[i];if(!it||!confirm('删除倒数日“'+it.name+'”？'))return;await saveCountdown(countdowns.filter((_,j)=>j!==i));}
+$('cdAdd').onclick=()=>editCountdown(-1);$('cdCancel').onclick=closeCountdown;$('cdForm').onsubmit=e=>{e.preventDefault();submitCountdown();};
+/* ---- 书摘 / Highlights and notes ---- */
+// 设备 /ajie?k=highlights 给出每本书的划线（章节、原文、批注、时间），这里按书列出并在浏览器里拼 Markdown / TXT 下载。
+// The device's /ajie?k=highlights lists each book's highlights; render them per book and build Markdown / TXT downloads here.
+let notesBooks=[];
+async function loadNotes(){
+  $('notesState').textContent='正在读取…';
+  const r=await request('/ajie?k=highlights');
+  if(r.status!==200)throw Error(r.status===404?'此设备不提供书摘':(r.body&&r.body.error)||'读取失败');
+  notesBooks=(Array.isArray(r.body.books)?r.body.books:[]).filter(b=>b&&Array.isArray(b.items)&&b.items.length);
+  renderNotes();
+}
+const notesTitle=b=>String(b.title||'')||String(b.path||'').split('/').pop().replace(/\.[^.]+$/,'')||'未命名';
+const notesDate=t=>{if(!t)return '';const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+function notesText(b,md){
+  const title=notesTitle(b),out=[md?'# '+title:'《'+title+'》',''];let chap=null;
+  for(const it of b.items){
+    const c=String(it.chap||'');
+    if(c!==chap){chap=c;if(c)out.push(md?'## '+c:'【'+c+'】','');}
+    const text=String(it.text||''),note=String(it.note||''),meta=[it.pct!=null?it.pct+'%':'',notesDate(it.t)].filter(Boolean).join(' · ');
+    if(md){out.push('> '+text.replace(/\n/g,'\n> '));if(note)out.push('','**批注**：'+note);if(meta)out.push('','<sub>'+meta+'</sub>');}
+    else{out.push('「'+text+'」');if(note)out.push('批注：'+note);if(meta)out.push(meta);}
+    out.push('');
+  }
+  out.push(md?'---':'','导出自 AJie · '+notesDate(Date.now()/1000));
+  return out.join('\n')+'\n';
+}
+function notesSave(b,md){
+  const name=(notesTitle(b).replace(/[\\/:*?"<>|]/g,'_')||'notes')+'-书摘.'+(md?'md':'txt');
+  try{const url=URL.createObjectURL(new Blob([notesText(b,md)],{type:(md?'text/markdown':'text/plain')+';charset=utf-8'})),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+  catch(e){toast('浏览器无法下载文件',true);}
+}
+function renderNotes(){
+  const list=$('notesList');list.replaceChildren();
+  const total=notesBooks.reduce((n,b)=>n+b.items.length,0);
+  $('notesState').textContent=notesBooks.length?notesBooks.length+' 本 · '+total+' 条':'还没有书摘';
+  if(!notesBooks.length){const c=el('div','card empty');c.append(el('i','big i-note'),el('div','dt','还没有书摘'));list.append(c);return;}
+  for(const b of notesBooks){
+    const c=el('div','card'),h=el('div','head');h.append(el('b',null,notesTitle(b)),el('span',null,b.items.length+' 条'));c.append(h);
+    for(const it of b.items.slice(0,3)){const q=el('div','nq',String(it.text||''));if(it.note)q.append(el('small',null,'批注：'+it.note));c.append(q);}
+    if(b.items.length>3)c.append(el('p','dd','另有 '+(b.items.length-3)+' 条，导出可看全部'));
+    const acts=el('div','acts'),md=el('button','btn','导出 Markdown'),txt=el('button','btn ghost','导出 TXT');
+    md.type=txt.type='button';md.onclick=()=>notesSave(b,true);txt.onclick=()=>notesSave(b,false);acts.append(md,txt);c.append(acts);list.append(c);
+  }
+}
+
+/* ---- 阅读统计 / Reading stats ---- */
+// days[0] 是今天；按天图表用手机日期标注，与设备日期一致的前提是两者都已对时。
+// days[0] is today; per-day charts are labelled with the phone's date, which matches once both clocks are set.
+let stats=null;
+const NS='http://www.w3.org/2000/svg',LEVELS=['#ececec','#c2c2c2','#8c8c8c','#4a4a4a','#111111'];
+const level=m=>m<=0?0:m<15?1:m<30?2:m<60?3:4;
+const dur=m=>{m=Math.max(0,Math.round(+m||0));if(m<60)return m+' 分钟';const h=Math.floor(m/60),r=m%60;return h+' 小时'+(r&&h<100?' '+r+' 分':'');};
+const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+function shift(today,n){const d=noon(today);d.setDate(d.getDate()+n);return d;}
+function svg(tag,attrs,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,String(attrs[k]));if(text!=null)e.textContent=text;return e;}
+const dayList=s=>(Array.isArray(s&&s.days)?s.days:[]).map(v=>Math.max(0,Math.round(+v||0)));
+async function loadStats(){
+  const r=await request('/stats');
+  if(r.status===404){$('statsOff').hidden=false;$('statsOn').hidden=true;return;}
+  if(r.status!==200)throw Error(r.body.error||'无法读取阅读统计');
+  stats=r.body;renderStats(stats);
+}
+function renderStats(s,today=new Date()){
+  const tiles=[['今天',dur(s.today)],['本周',dur(s.week)],['本月',dur(s.month)],['累计',dur(s.total)],['连续阅读',(s.streak|0)+' 天'],['最长连续',(s.best|0)+' 天'],['翻页',(s.pages|0)+' 页'],['读完',(s.finished|0)+' 本']];
+  $('nums').replaceChildren(...tiles.map(([k,v])=>{const d=el('div','num');d.append(el('b','',v),el('span','',k));return d;}));
+  const days=dayList(s),dated=!!s.dated&&days.length>0;
+  $('statsState').textContent=dated?'截至 '+ymd(today):'时间未校准';
+  $('statsUndated').hidden=dated;$('chartCard').hidden=$('heatCard').hidden=!dated;$('csv').disabled=!dated;$('poster').disabled=false;
+  if(dated){drawWeek(days,today);drawHeat(days,today);}
+}
+function drawWeek(days,today){
+  const W=320,H=150,top=20,base=122,slot=W/7,bw=26,vals=[];for(let i=6;i>=0;i--)vals.push(days[i]||0);
+  const max=Math.max(1,...vals),root=svg('svg',{viewBox:'0 0 '+W+' '+H,role:'img','aria-label':'最近 7 天阅读分钟'});
+  root.append(svg('line',{x1:0,x2:W,y1:base+.5,y2:base+.5,stroke:'#111','stroke-width':1}));
+  vals.forEach((v,j)=>{
+    const h=v?Math.max(3,Math.round((base-top)*v/max)):0,x=Math.round(j*slot+(slot-bw)/2),d=shift(today,j-6),last=j===6;
+    if(h){const bar=svg('rect',{x,y:base-h,width:bw,height:h,rx:4,fill:'#111'});bar.append(svg('title',{},ymd(d)+' · '+v+' 分钟'));root.append(bar);}
+    if(v)root.append(svg('text',{x:x+bw/2,y:base-h-5,'text-anchor':'middle','font-size':11,fill:'#111'},String(v)));
+    root.append(svg('text',{x:x+bw/2,y:H-8,'text-anchor':'middle','font-size':12,fill:last?'#111':'#555','font-weight':last?700:400},last?'今天':'周'+'日一二三四五六'[d.getDay()]));
+  });
+  $('week').replaceChildren(root);const sum=vals.reduce((a,b)=>a+b,0);$('weekSum').textContent='合计 '+dur(sum)+' · 日均 '+dur(sum/7);
+}
+function drawHeat(days,today){
+  const C=13,S=11,L=20,T=16,weeks=26,wd=(today.getDay()+6)%7,root=svg('svg',{viewBox:'0 0 '+(L+weeks*C)+' '+(T+7*C),role:'img','aria-label':'最近 26 周阅读热力图'});
+  ['一','','三','','五','','日'].forEach((t,r)=>{if(t)root.append(svg('text',{x:0,y:T+r*C+9,'font-size':9,fill:'#555'},t));});
+  let lastMonth=-1;
+  for(let c=0;c<weeks;c++){
+    const back=(weeks-1-c)*7+wd,monday=shift(today,-back),month=monday.getMonth();
+    if(month!==lastMonth&&(c>0||shift(today,-back+7).getMonth()===month))root.append(svg('text',{x:L+c*C,y:10,'font-size':9,fill:'#555'},(month+1)+'月'));
+    lastMonth=month;
+    for(let r=0;r<7;r++){
+      const ago=back-r;if(ago<0||ago>=days.length)continue;const m=days[ago],lv=level(m);
+      const cell=svg('rect',{x:L+c*C,y:T+r*C,width:S,height:S,rx:2,fill:LEVELS[lv],stroke:lv?'none':'#999','stroke-width':.6});
+      cell.append(svg('title',{},ymd(shift(today,-ago))+' · '+m+' 分钟'));root.append(cell);
+    }
+  }
+  $('heat').replaceChildren(root);
+}
+function statsCSV(days,today=new Date()){const lines=['date,minutes'];for(let i=days.length-1;i>=0;i--)lines.push(ymd(shift(today,-i))+','+days[i]);return lines.join('\n')+'\n';}
+$('csv').onclick=()=>{
+  if(!stats)return;const days=dayList(stats);if(!days.length)return;
+  try{const url=URL.createObjectURL(new Blob([statsCSV(days)],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download='ajie-reading-'+ymd(new Date())+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+  catch(e){toast('浏览器无法导出文件',true);}
+};
+/* ---- 阅读票根海报 / Reading ticket poster ---- */
+// 浏览器内用 canvas 画黑白票根（墨水屏也清楚），只用系统字体；未对时则不画日期相关部分。
+// Draws a black-and-white ticket on canvas in the browser (legible on e-ink) with system fonts; date-dependent parts are skipped when the clock is unset.
+const SERIF='"Songti SC","Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","STSong","SimSun",serif',NUMF='"Didot","Bodoni 72","Noto Serif",Georgia,'+SERIF,
+  SANS='-apple-system,"Helvetica Neue","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif',MONO='"SF Mono",Menlo,"Roboto Mono",Consolas,monospace',
+  QUOTES=[['旧书不厌百回读，熟读深思子自知。','苏轼'],['读书之乐乐何如，绿满窗前草不除。','翁森'],['书犹药也，善读之可以医愚。','刘向'],['少而好学，如日出之阳。','刘向'],['读书破万卷，下笔如有神。','杜甫']];
+let posterURL='',posterLand=false;
+const pDot=d=>d.getFullYear()+'.'+pad(d.getMonth()+1)+'.'+pad(d.getDate()),pBig=m=>{m=Math.max(0,Math.round(+m||0));if(m<60)return m+' 分钟';const h=m/60;return (h<10?h.toFixed(1).replace(/\.0$/,''):Math.round(h))+' 小时';};
+function ticketInfo(s,today){
+  const days=dayList(s),dated=!!s.dated&&days.length>0,back=25*7+(today.getDay()+6)%7;let h=2166136261;
+  for(const v of [s.total,s.pages,s.finished,s.best,s.streak,...days.slice(0,64)])h=Math.imul(h^(v|0),16777619)>>>0;
+  const tail=String(h%10000).padStart(4,'0');
+  return {days,dated,back,h,tail,today,start:shift(today,-back),quote:QUOTES[h%QUOTES.length],serial:'No. '+(dated?today.getFullYear()+'-'+pad(today.getMonth()+1)+pad(today.getDate()):'0000-0000')+'-'+tail};
+}
+function pTxt(g,t,x,y,size,font,o={}){
+  t=String(t);g.font=(o.w||'')+' '+size+'px '+font;g.fillStyle=o.c||'#111';g.textAlign='left';g.textBaseline='alphabetic';
+  const tr=o.t||0,ch=[...t],ws=ch.map(c=>g.measureText(c).width),w=tr?ws.reduce((a,b)=>a+b,0)+tr*(ch.length-1):g.measureText(t).width;
+  let sx=o.a==='center'?x-w/2:o.a==='right'?x-w:x;if(!tr)g.fillText(t,sx,y);else ch.forEach((c,i)=>{g.fillText(c,sx,y);sx+=ws[i]+tr;});return w;
+}
+// 数字用衬线大字，单位用小号无衬线。/ Digits in large serif, units in small sans.
+function pVal(g,t,x,y,size,a){
+  const sp=String(t).split(/(\d+(?:\.\d+)?)/).map(p=>p.trim()).filter(Boolean).map(p=>/^\d/.test(p)?[p,size,NUMF,'#111']:[p,Math.round(size*.32),SANS,'#444']),gap=size*.08;
+  let w=0;for(const q of sp){g.font=q[1]+'px '+q[2];q[4]=g.measureText(q[0]).width;w+=q[4];}w+=gap*(sp.length-1);
+  let sx=a==='center'?x-w/2:a==='right'?x-w:x;for(const q of sp){pTxt(g,q[0],sx,y,q[1],q[2],{c:q[3]});sx+=q[4]+gap;}
+}
+function pLab(g,cn,en,x,y,a){
+  g.font='600 25px '+SANS;const w1=g.measureText(cn).width;g.font='17px '+SANS;const w=w1+12+[...en].reduce((s,c)=>s+g.measureText(c).width+3,-3);
+  const sx=a==='center'?x-w/2:a==='right'?x-w:x;pTxt(g,cn,sx,y,25,SANS,{c:'#333',w:600});pTxt(g,en,sx+w1+12,y,17,SANS,{c:'#8a8a8a',t:3});
+}
+function pLine(g,x0,y0,x1,y1,c,lw,dash){g.beginPath();g.setLineDash(dash||[]);g.strokeStyle=c;g.lineWidth=lw;g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();g.setLineDash([]);}
+// 票面外框：圆角，撕线两端挖半圆缺口（竖版在左右边，横版在上下边）。/ Ticket outline with half-circle notches at the tear line (left/right edges in portrait, top/bottom in landscape).
+function ticketPath(g,x0,y0,x1,y1,r,n,p,land){
+  const PI=Math.PI;g.beginPath();g.moveTo(x0+r,y0);
+  if(land){g.lineTo(p-n,y0);g.arc(p,y0,n,PI,0,true);}g.lineTo(x1-r,y0);g.arcTo(x1,y0,x1,y0+r,r);
+  if(!land){g.lineTo(x1,p-n);g.arc(x1,p,n,-PI/2,PI/2,true);}g.lineTo(x1,y1-r);g.arcTo(x1,y1,x1-r,y1,r);
+  if(land){g.lineTo(p+n,y1);g.arc(p,y1,n,0,PI,true);}g.lineTo(x0+r,y1);g.arcTo(x0,y1,x0,y1-r,r);
+  if(!land){g.lineTo(x0,p+n);g.arc(x0,p,n,PI/2,-PI/2,true);}g.lineTo(x0,y0+r);g.arcTo(x0,y0,x0+r,y0,r);g.closePath();
+}
+function pBarcode(g,x,y,w,h,seed){
+  let s=seed||1,cx=x;const rnd=k=>((s=Math.imul(s^s>>>15,2246822519)+1013904223>>>0)%k);g.fillStyle='#111';
+  g.fillRect(x,y,3,h+12);g.fillRect(x+6,y,3,h+12);cx+=14;
+  while(cx<x+w-22){const bw=[2,2,3,4,6][rnd(5)];g.fillRect(cx,y,bw,h);cx+=bw+[2,3,4,6][rnd(4)];}
+  g.fillRect(x+w-9,y,3,h+12);g.fillRect(x+w-3,y,3,h+12);
+}
+function pRoute(g,I,x,w,y,sz){
+  const mx=x+w/2;
+  if(!I.dated){pLab(g,'行程','ROUTE',x,y);pTxt(g,'时间未校准',mx,y+sz*.9,sz*.56,SERIF,{a:'center',w:700});pTxt(g,'TIME NOT CALIBRATED',mx,y+sz*.9+50,18,SANS,{a:'center',c:'#8a8a8a',t:5});return;}
+  const md=d=>pad(d.getMonth()+1)+'.'+pad(d.getDate()),cy=y+sz*.62+8;
+  pLab(g,'出发','FROM',x,y);pLab(g,'抵达','TO',x+w,y,'right');
+  pTxt(g,md(I.start),x-4,y+sz+12,sz,NUMF);pTxt(g,md(I.today),x+w+4,y+sz+12,sz,NUMF,{a:'right'});
+  pTxt(g,I.start.getFullYear(),x,y+sz+58,22,SANS,{c:'#666',t:6});pTxt(g,I.today.getFullYear(),x+w,y+sz+58,22,SANS,{c:'#666',t:6,a:'right'});
+  g.font=sz+'px '+NUMF;const reach=Math.min(104,w/2-g.measureText(md(I.start)).width-24);if(reach>60){pLine(g,mx-reach,cy,mx-46,cy,'#999',2,[6,7]);pLine(g,mx+46,cy,mx+reach,cy,'#999',2,[6,7]);}
+  g.beginPath();g.lineWidth=3;g.strokeStyle='#111';g.lineJoin='round';g.moveTo(mx,cy-13);g.quadraticCurveTo(mx-15,cy-23,mx-32,cy-19);g.lineTo(mx-32,cy+16);
+  g.quadraticCurveTo(mx-15,cy+12,mx,cy+21);g.quadraticCurveTo(mx+15,cy+12,mx+32,cy+16);g.lineTo(mx+32,cy-19);g.quadraticCurveTo(mx+15,cy-23,mx,cy-13);g.lineTo(mx,cy+21);g.stroke();
+  pTxt(g,(I.back+1)+' DAYS',mx,cy+58,17,SANS,{a:'center',c:'#8a8a8a',t:4});
+}
+function pHero(g,s,x,w,y,sz){pLab(g,'累计时长','TOTAL',x,y);pVal(g,pBig(s.total),x-4,y+sz+6,sz);pLab(g,'读完','FINISHED',x+w,y,'right');pVal(g,(s.finished|0)+' 本',x+w+4,y+sz+6,sz,'right');}
+function pFields(g,s,x,w,y,sz,row){
+  const F=[['今日','TODAY',dur(s.today)],['本周','WEEK',dur(s.week)],['本月','MONTH',dur(s.month)],['连续','STREAK',(s.streak|0)+' 天'],['最长','BEST',(s.best|0)+' 天'],['翻页','PAGES',(s.pages|0)+' 次']],cw=w/3;
+  F.forEach(([cn,en,v],i)=>{const c=i%3,cx=x+c*cw+(c?28:0),cy=y+(i/3|0)*row;if(c)pLine(g,x+c*cw,cy-24,x+c*cw,cy+sz+14,'#d0d0d0',2);pLab(g,cn,en,cx,cy);pVal(g,v,cx,cy+sz+10,sz);});
+}
+function pHeat(g,I,x,w,y,p){
+  const cell=p-Math.max(4,Math.round(p*.2)),gx=Math.round(x+(w-26*p+p-cell)/2),gy=y+26,gh=7*p-(p-cell);
+  pLab(g,'近 26 周','LAST 26 WEEKS',x,y);
+  if(!I.dated){g.beginPath();g.setLineDash([8,8]);g.lineWidth=2;g.strokeStyle='#aaa';g.rect(x+1,gy,w-2,gh);g.stroke();g.setLineDash([]);pTxt(g,'时间未校准',x+w/2,gy+gh/2+12,34,SERIF,{a:'center',c:'#777',w:700});return;}
+  pTxt(g,'多',x+w,y,18,SANS,{a:'right',c:'#8a8a8a'});for(let l=0;l<5;l++){g.fillStyle=LEVELS[4-l];g.fillRect(x+w-46-l*20,y-15,14,14);}pTxt(g,'少',x+w-150,y,18,SANS,{a:'right',c:'#8a8a8a'});
+  let last=-1;
+  for(let c=0;c<26;c++){
+    const mon=shift(I.today,-(I.back-c*7)).getMonth();if(mon!==last&&c<24)pTxt(g,(mon+1)+'月',gx+c*p,gy+gh+28,16,SANS,{c:'#8a8a8a'});last=mon;
+    for(let r=0;r<7;r++){const ago=I.back-c*7-r;if(ago<0||ago>=I.days.length)continue;g.fillStyle=LEVELS[level(I.days[ago])];g.fillRect(gx+c*p,gy+r*p,cell,cell);
+      if(!ago){g.lineWidth=2;g.strokeStyle='#111';g.strokeRect(gx+c*p-4,gy+r*p-4,cell+8,cell+8);}}
+  }
+}
+function drawPoster(g,s,today=new Date(),land=false){
+  const W=land?1920:1080,H=land?1080:1920,I=ticketInfo(s,today),X0=land?110:90,Y0=land?100:96,X1=W-X0,Y1=land?H-110:1824,P=land?1404:1430,N=34,band=land?150:180,[q,who]=I.quote;
+  g.fillStyle='#e3e3e3';g.fillRect(0,0,W,H);g.fillStyle='#d3d3d3';for(let y=18;y<H;y+=36)for(let x=18;x<W;x+=36)g.fillRect(x,y,3,3);
+  g.save();g.shadowColor='rgba(0,0,0,.22)';g.shadowBlur=50;g.shadowOffsetY=16;ticketPath(g,X0,Y0,X1,Y1,30,N,P,land);g.fillStyle='#fff';g.fill();g.restore();
+  g.save();ticketPath(g,X0,Y0,X1,Y1,30,N,P,land);g.clip();g.fillStyle='#111';g.fillRect(X0,Y0,X1-X0,band);g.restore();
+  ticketPath(g,X0,Y0,X1,Y1,30,N,P,land);g.lineWidth=3;g.strokeStyle='#111';g.stroke();
+  const L=X0+60,R=(land?P:X1)-60,hy=Y0+band/2;
+  const ts=land?46:50,tw=pTxt(g,'AJIE',L,hy+4,ts,SERIF,{c:'#fff',w:700});g.beginPath();g.arc(L+tw+ts*.36,hy-ts*.3,ts*.08,0,7);g.fill();pTxt(g,'阅读票根',L+tw+ts*.72,hy+4,ts,SERIF,{c:'#fff',w:700});pTxt(g,'READING TICKET',L+2,hy+48,20,SANS,{c:'#b5b5b5',t:9});
+  if(land){pLine(g,P,Y0+N+14,P,Y1-N-14,'#9a9a9a',3,[12,10]);pTxt(g,'ADMIT ONE',(P+X1)/2,hy+12,22,SANS,{c:'#fff',t:7,a:'center'});}
+  else{pLine(g,X0+N+14,P,X1-N-14,P,'#9a9a9a',3,[12,10]);pTxt(g,'ADMIT ONE',R,hy-10,20,SANS,{c:'#fff',t:6,a:'right'});pTxt(g,'№ '+I.tail,R,hy+42,42,NUMF,{c:'#fff',a:'right'});}
+  if(land){
+    pRoute(g,I,170,540,330,84);pLine(g,170,520,710,520,'#d0d0d0',2);pHero(g,s,170,540,580,116);pLine(g,750,300,750,790,'#d0d0d0',2);
+    pFields(g,s,790,550,330,52,130);pHeat(g,I,790,550,606,21);pLine(g,170,836,1344,836,'#d0d0d0',2);
+    pTxt(g,'“'+q+'”',170,906,34,SERIF,{c:'#222'});pTxt(g,'— '+who,1344,906,22,SANS,{c:'#777',a:'right'});
+    const sx=(P+X1)/2;pLab(g,'存根','STUB',sx,330,'center');pTxt(g,I.tail,sx,480,124,NUMF,{a:'center'});
+    pTxt(g,I.dated?pDot(today):'时间未校准',sx,532,24,I.dated?SANS:SERIF,{a:'center',c:'#555',t:I.dated?4:0});
+    pBarcode(g,sx-150,612,300,120,I.h);pTxt(g,I.serial,sx,814,22,MONO,{a:'center',c:'#333',t:3});
+  }else{
+    pRoute(g,I,150,780,340,112);pLine(g,150,550,930,550,'#d0d0d0',2);pHero(g,s,150,780,610,140);pLine(g,150,806,930,806,'#d0d0d0',2);
+    pFields(g,s,150,780,866,64,124);pLine(g,150,1100,930,1100,'#d0d0d0',2);pHeat(g,I,150,780,1152,27);
+    g.fillStyle='#fff';g.fillRect(470,P-14,140,28);pTxt(g,'TEAR HERE',540,P+6,15,SANS,{a:'center',c:'#9a9a9a',t:4});
+    pTxt(g,'“'+q+'”',540,P+100,40,SERIF,{a:'center',c:'#222'});pTxt(g,'— '+who,540,P+148,22,SANS,{a:'center',c:'#777',t:2});
+    pBarcode(g,240,P+190,600,104,I.h);pTxt(g,I.serial,540,P+350,26,MONO,{a:'center',c:'#333',t:5});
+  }
+  pTxt(g,'AJIE 传书'+(I.dated?' · 生成于 '+pDot(today):''),W/2,H-(land?40:46),20,SANS,{a:'center',c:'#8a8a8a',t:3});
+}
+function makePoster(){
+  if(!stats)return;const land=posterLand,now=new Date(),c=el('canvas');c.width=land?1920:1080;c.height=land?1080:1920;
+  try{drawPoster(c.getContext('2d'),stats,now,land);}catch(e){toast('浏览器无法绘制海报',true);return;}
+  const show=url=>{$('posterImg').src=url;$('posterDl').href=url;$('posterDl').download='ajie-ticket-'+ymd(now)+(land?'-h':'')+'.png';$('pPort').className=land?'':'on';$('pLand').className=land?'on':'';
+    $('posterCard').hidden=false;if($('posterCard').scrollIntoView)$('posterCard').scrollIntoView({behavior:'smooth',block:'start'});};
+  if(!c.toBlob)return show(c.toDataURL('image/png'));
+  c.toBlob(b=>{if(!b)return toast('浏览器无法生成图片',true);if(posterURL)URL.revokeObjectURL(posterURL);posterURL=URL.createObjectURL(b);show(posterURL);},'image/png');
+}
+$('poster').onclick=makePoster;$('pPort').onclick=()=>{posterLand=false;makePoster();};$('pLand').onclick=()=>{posterLand=true;makePoster();};$('posterClose').onclick=()=>{$('posterCard').hidden=true;};
+/* ---- 固件升级 / Firmware update ---- */
+// 选中文件先在浏览器读头部校验（与设备端同一规则），设备端仍会再验并拒绝非 AJie 固件。
+// The browser pre-checks the picked file's head with the device's rules; the device validates again and rejects non-AJie firmware.
+let fw=null,fwFile=null;
+// AJie：开头是 "AJASSETS" 的是资源镜像（内置字体等），设备写进 assets 分区。/ AJie: an "AJASSETS" head is an assets image for the assets partition.
+function parseAssets(b){
+  if(b.length<64)return {error:'文件太小，不是完整的资源镜像'};
+  const u16=o=>b[o]|b[o+1]<<8,u32=o=>(b[o]|b[o+1]<<8|b[o+2]<<16|b[o+3]<<24)>>>0;
+  if(u16(8)!==1)return {error:'资源镜像格式版本不受支持，请换用与固件配套的 assets.bin'};
+  let tag='';for(let i=28;i<44&&b[i];i++)tag+=String.fromCharCode(b[i]>=32&&b[i]<127?b[i]:63);
+  return {kind:'assets',total:u32(16),version:tag||'—'};
+}
+function parseFirmware(b){
+  if(b.length>=8&&String.fromCharCode(...b.slice(0,8))==='AJASSETS')return parseAssets(b);
+  if(b.length<288)return {error:'文件太小，不是完整的固件'};
+  if(b[0]!==0xE9||!b[1]||b[1]>16)return {error:'不是 ESP 应用固件（请选择 AJie.bin，不要选合并镜像或引导程序）'};
+  if((b[12]|b[13]<<8)!==9)return {error:'固件不是为 ESP32-S3 编译的'};
+  if(((b[32]|b[33]<<8|b[34]<<16|b[35]<<24)>>>0)!==0xABCD5432)return {error:'固件缺少应用描述，无法识别版本'};
+  const str=o=>{let t='';for(let i=o;i<o+32&&b[i];i++)t+=String.fromCharCode(b[i]>=32&&b[i]<127?b[i]:63);return t;};
+  return {version:str(48),project:str(80)};
+}
+async function loadFirmware(){
+  const r=await request('/firmware');if(r.status!==200)throw Error(r.body.error||'无法读取固件信息');fw=r.body;const run=fw.running||{};
+  $('fwSlot').textContent=(run.label||'—')+(run.pending_verify?'（新固件待确认）':'');
+  $('fwRollback').textContent=fw.rollback_enabled?'已开启':'未开启';
+  const as=fw.assets;$('fwAssets').textContent=!as?'—':as.ok?(as.tag||'有效')+' · '+size(as.total):'缺失或损坏（'+as.status+'）';
+  $('fwHint').textContent=(fw.next?'程序：选择编译产物里的 AJie.bin（不超过 '+size(fw.next.size)+'），设备写入另一分区后自动重启。':'当前分区表不支持网页升级程序，需先用 USB 刷写一次新版固件。')+
+    (fw.assets&&fw.assets.size?'资源：选择 ajie-assets.bin（AJie-x.y.z-assets.bin，不超过 '+size(fw.assets.size)+'），写入资源分区后自动重启。':'')+'书籍与设置保留。'+(fw.need_code?'开始前要输入设备传书页标题右侧的 4 位升级码。':'');
+  $('fwPick').disabled=busy||!(fw.next||(fw.assets&&fw.assets.size))||!!fw.rebooting;
+}
+async function chooseFirmware(file){
+  fwFile=null;$('fwGo').hidden=true;$('fwState').textContent='';const box=$('fwFile');box.hidden=false;box.className='fwf';
+  const fail=m=>{box.className='fwf bad';box.textContent=file.name+' · '+size(file.size)+'：'+m;};
+  if(!/\.bin$/i.test(file.name))return fail('请选择 .bin 固件文件');
+  let info;try{info=parseFirmware(new Uint8Array(await file.slice(0,288).arrayBuffer()));}catch(e){info={error:'无法读取文件'};}
+  if(info.kind==='assets'){
+    if(info.total!==file.size)return fail('资源镜像长度不符（文件不完整）');
+    if(fw&&fw.assets&&fw.assets.size&&file.size>fw.assets.size)return fail('资源镜像超过资源分区容量');
+    if(fw&&fw.assets&&!fw.assets.size)return fail('设备上没有资源分区，请用网页安装或 USB 刷机');
+    box.textContent=file.name+' · '+size(file.size)+' · 资源镜像 '+info.version;
+    fwFile={file,version:info.version,kind:'assets'};$('fwGo').hidden=false;$('fwGo').disabled=busy;return;
+  }
+  if(fw&&fw.next&&file.size>fw.next.size)return fail('超过升级分区容量');
+  const project=(fw&&fw.running&&fw.running.project)||'AJie';
+  if(!info.error&&info.project!==project)info.error='这不是 '+project+' 固件（项目名“'+info.project+'”），已拒绝';
+  if(info.error)return fail(info.error);
+  const same=fw&&fw.running&&info.version===fw.running.version;
+  box.textContent=file.name+' · '+size(file.size)+' · 版本 '+info.version+(same?'（与当前版本相同）':'');
+  fwFile={file,version:info.version};$('fwGo').hidden=false;$('fwGo').disabled=busy;
+}
+// AJie：升级前要输入设备传书页上显示的 4 位升级码，防同一局域网里的其他人刷机。/ AJie: the 4-digit code shown on the device is required.
+function askCode(){const c=(prompt('请输入设备传书页标题右侧显示的 4 位升级码')||'').trim();if(!/^\d{4}$/.test(c)){toast('升级码是 4 位数字',true);return null;}return c;}
+function sendFirmware(file,code){return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest(),bar=$('fwBar');activeXHR=xhr;xhr.open('PUT','/firmware');xhr.setRequestHeader('X-AJie-Code',code);
+  xhr.upload.onprogress=e=>{const total=e.total||file.size;bar.max=total;bar.value=e.loaded;$('fwState').textContent='正在上传 '+size(e.loaded)+' / '+size(total)+(e.loaded>=total?' · 设备校验中…':'');};
+  xhr.onload=()=>{activeXHR=null;try{resolve({status:xhr.status,body:JSON.parse(xhr.responseText)});}catch(e){reject(Error('设备响应无法解析，请稍后刷新查看版本'));}};
+  xhr.onerror=()=>{activeXHR=null;reject(Error('网络中断，旧固件未改动，请重试'));};
+  xhr.onabort=()=>{activeXHR=null;reject(Error('已取消，旧固件未改动'));};
+  xhr.send(file);
+});}
+async function startFirmware(){
+  if(busy||!fwFile)return;const {file,version,kind}=fwFile;
+  if(kind==='assets')return startAssets(file,version);
+  if(!confirm('升级到 '+version+'？\n\n'+file.name+' · '+size(file.size)+'\n\n上传完成后设备会自动重启。升级过程中请保持设备通电、不要离开此页。'))return;
+  const code=askCode();if(!code)return;
+  lock(true);$('fwGo').hidden=true;$('fwBar').hidden=false;$('fwBar').value=0;$('fwState').className='dd';$('fwState').textContent='正在上传固件…';
+  let r;
+  try{r=await sendFirmware(file,code);if(r.status!==200||!r.body.ok)throw Error(r.body.error||'升级失败');}
+  catch(e){$('fwState').className='dd bad';$('fwState').textContent=e.message;$('fwBar').hidden=true;$('fwGo').hidden=false;lock(false);return;}
+  fwFile=null;$('fwFile').hidden=true;$('fwState').className='dd ok';
+  $('fwState').textContent='已写入 '+(r.body.version||version)+'，设备正在重启。重启后若页面无法连接，请在设备上重新打开传书再刷新此页。';
+  waitRestart(r.body.version||version,0);
+}
+// 资源镜像：同一个上传通道，设备按魔数识别；重启后轮询到资源有效且 CRC 一致即确认。
+// Assets image: same upload route, the device tells it by magic; after restart poll until the assets are valid with the same CRC.
+async function startAssets(file,tag){
+  if(!confirm('写入资源镜像 '+tag+'？\n\n'+file.name+' · '+size(file.size)+'\n\n写入期间旧资源失效，完成后设备自动重启。请保持设备通电、不要离开此页。'))return;
+  const code=askCode();if(!code)return;
+  lock(true);$('fwGo').hidden=true;$('fwBar').hidden=false;$('fwBar').value=0;$('fwState').className='dd';$('fwState').textContent='正在上传资源镜像…';
+  let r;
+  try{r=await sendFirmware(file,code);if(r.status!==200||!r.body.ok)throw Error(r.body.error||'写入失败');}
+  catch(e){$('fwState').className='dd bad';$('fwState').textContent=e.message;$('fwBar').hidden=true;$('fwGo').hidden=false;lock(false);return;}
+  fwFile=null;$('fwFile').hidden=true;$('fwState').className='dd ok';
+  $('fwState').textContent='已写入资源镜像 '+(r.body.tag||tag)+'，设备正在重启。重启后若页面无法连接，请在设备上重新打开传书再刷新此页。';
+  waitAssets(r.body.crc,0);
+}
+function waitAssets(crc,tries){
+  if(tries>=30)return;
+  setTimeout(async()=>{try{const r=await request('/firmware');const a=r.body&&r.body.assets;if(r.status===200&&a&&a.ok&&a.crc===crc&&!r.body.rebooting){$('fwState').textContent='设备已载入新的资源镜像 '+(a.tag||'')+'。';lock(false);await info();await loadFirmware();return;}}catch(e){}waitAssets(crc,tries+1);},4000);
+}
+// 重启后轮询版本；连上且版本一致即确认。/ Poll the version after restart; confirm once reachable with the new version.
+function waitRestart(version,tries){
+  if(tries>=30)return;
+  setTimeout(async()=>{try{const r=await request('/firmware');if(r.status===200&&r.body.running&&r.body.running.version===version&&!r.body.rebooting){$('fwState').textContent='设备已运行新版本 '+version+'。';lock(false);await info();await loadFirmware();return;}}catch(e){}waitRestart(version,tries+1);},4000);
+}
+// AJie：最近的崩溃报告（设备 /ajie?k=crash），下载为 .txt；完整转储 .elf.bin 在 TF 卡 .ajie/crash。
+// AJie: the latest crash report (device /ajie?k=crash) downloads as .txt; the full .elf.bin dump stays on the TF card.
+let crash=null;
+async function loadCrash(){
+  const r=await request('/ajie?k=crash');if(r.status!==200){$('crashInfo').textContent='此设备不提供崩溃报告';return;}crash=r.body;
+  $('crashInfo').textContent=crash.has?('最近崩溃：'+crash.time+(crash.summary?' · '+crash.summary:'')+(crash.safe_mode?' · 设备处于安全模式':'')+(crash.file?' · 完整转储在 TF 卡 '+crash.file.replace('/sdcard/','')+' 旁的 .elf.bin':'')):'没有崩溃记录';
+  $('crashDl').disabled=!(crash.has&&crash.text);
+}
+$('crashDl').onclick=()=>{if(!crash||!crash.text)return;const a=el('a');a.href=URL.createObjectURL(new Blob([crash.text],{type:'text/plain;charset=utf-8'}));a.download='ajie-crash-'+(crash.time||'report').replace(/[^0-9]/g,'')+'.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);};
+// AJie 截屏与通知：/ajie?k=shots 列表，/ajie?k=shot_<键> 取 base64 BMP，POST shot_del {key} 删除；/ajie?k=notify 通知，POST notify_clear 清空。
+// AJie screenshots and notifications over /ajie?k=shots|shot_<key>|shot_del|notify|notify_clear.
+let shotUrl=null;
+async function shotShow(it){
+  toast('正在读取…');const r=await request('/ajie?k='+it.key);if(r.status!==200||!r.body.b64){toast('读取失败',true);return;}
+  const bin=atob(r.body.b64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  if(shotUrl)URL.revokeObjectURL(shotUrl);shotUrl=URL.createObjectURL(new Blob([u],{type:'image/bmp'}));
+  $('shImg').src=shotUrl;$('shImg').hidden=false;$('shDl').href=shotUrl;$('shDl').download=it.name;$('shDl').hidden=false;
+}
+async function loadShots(){
+  const r=await request('/ajie?k=shots'),box=$('shList');box.textContent='';$('shImg').hidden=$('shDl').hidden=true;
+  if(r.status!==200){$('shInfo').textContent='此设备不提供截屏';}
+  else{
+    const items=(r.body.items||[]).sort((a,b)=>a.name<b.name?1:-1);
+    $('shInfo').textContent=items.length?('共 '+items.length+' 张（TF 卡 screenshots 文件夹），点「查看」预览和下载'):'还没有截屏：在设备上双指按住 1.2 秒，或用下拉面板 / 电源菜单里的「截屏」';
+    for(const it of items){
+      const row=el('li','qi');row.append(el('span',null,it.name+' · '+Math.round(it.size/1024)+' KB '));
+      const v=el('button','mini','查看');v.type='button';v.onclick=()=>shotShow(it).catch(e=>toast(e.message,true));row.append(v);
+      const d=el('button','mini','删除');d.type='button';d.onclick=async()=>{if(!confirm('删除 '+it.name+'？'))return;try{const x=await jsonPost('/ajie?k=shot_del',{key:it.key});if(x.status!==200)throw Error(x.body.error||'删除失败');toast('已删除');await loadShots();}catch(e){toast(e.message,true);}};row.append(d);
+      box.append(row);
+    }
+  }
+  const n=await request('/ajie?k=notify'),nl=$('ntList');nl.textContent='';
+  const notes=n.status===200?(n.body.items||[]):[];
+  if(!notes.length)nl.append(el('li','qi','没有通知'));
+  for(const it of notes)nl.append(el('li','qi','['+it.kind+(it.time?' '+it.time:'')+'] '+it.text));
+}
+$('ntClear').onclick=async()=>{try{const x=await jsonPost('/ajie?k=notify_clear',{});if(x.status!==200)throw Error(x.body.error||'清除失败');toast('已清除');await loadShots();}catch(e){toast(e.message,true);}};
+$('fwPick').onclick=()=>{if(!busy&&fw&&fw.next)$('fwFiles').click();};
+$('fwFiles').onchange=()=>{const f=$('fwFiles').files[0];$('fwFiles').value='';if(f)chooseFirmware(f);};
+$('fwGo').onclick=startFirmware;
 async function configure(method,body){$('saveWifi').disabled=$('forgetWifi').disabled=true;$('wifiResult').textContent='正在保存…';try{const r=await fetch('/wifi',{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const result=await r.json();if(!r.ok)throw Error(result.error||'配置失败');$('password').value='';$('wifiResult').textContent=method==='DELETE'?'已遗忘网络。':'已保存。请在设备上选择“已有 WiFi”；热点暂时保持连接。';await info();}catch(e){$('wifiResult').textContent=e.message;}finally{$('saveWifi').disabled=$('forgetWifi').disabled=false;}}
 $('wifiForm').onsubmit=e=>{e.preventDefault();const ssid=$('ssid').value,password=$('password').value;if(new TextEncoder().encode(ssid).length>32){$('wifiResult').textContent='SSID 超过32字节，请缩短名称。';return;}configure('POST',{ssid,password});};
 $('forgetWifi').onclick=()=>configure('DELETE');
+/* ---- 效率：待办、便签、日程提醒 / Productivity: to-dos, notes, reminders ---- */
+// 三份数据各自整表 POST /ajie?k=todo|memo|remind；/ajie?k=focus 只读今日专注。
+// Each list is POSTed whole to /ajie?k=todo|memo|remind; /ajie?k=focus is read-only focus stats.
+let todos=[],memos=[],rems=[],tdEdit=-1,mmEdit=-1,rmEdit=-1;
+const bytes=s=>new TextEncoder().encode(s).length,REPEAT=['不重复','每天','每周'];
+async function planGet(k){const r=await request('/ajie?k='+k);if(r.status===404)return null;if(r.status!==200)throw Error(r.body.error||'无法读取');return r.body;}
+async function planPut(k,list){try{const r=await jsonPost('/ajie?k='+k,{items:list});if(r.status!==200)throw Error(r.body.error||'保存失败');toast('已保存');return true;}catch(e){toast(e.message+(k==='memo'||k==='todo'?'（没插 TF 卡时容量很小）':''),true);return false;}}
+async function loadPlan(){
+  let t,m,rm,f;
+  try{[t,m,rm]=[await planGet('todo'),await planGet('memo'),await planGet('remind')];f=await planGet('focus').catch(()=>null);}catch(e){return toast(e.message,true);}
+  const any=!!(t||m||rm);$('planOff').hidden=any;$('tdCard').hidden=!t;$('mmCard').hidden=!m;$('rmCard').hidden=!rm;$('focusCard').hidden=!f;
+  if(f){const tiles=[['今日番茄',(f.today|0)+' 个'],['今日专注',dur(f.today_min)],['近 7 天',dur(f.week_min)],['累计番茄',(f.total|0)+' 个']];$('focusNums').replaceChildren(...tiles.map(([k,v])=>{const d=el('div','num');d.append(el('b','',v),el('span','',k));return d;}));}
+  if(t){todos=(t.items||[]).map(x=>({text:String(x.text||''),due:String(x.due||''),done:!!x.done}));renderTodos();}
+  if(m){memos=(m.items||[]).map(x=>({text:String(x.text||''),pinned:!!x.pinned,time:x.time|0}));renderMemos();}
+  if(rm){rems=(rm.items||[]).map(x=>({title:String(x.title||''),date:String(x.date||''),time:String(x.time||''),repeat:x.repeat|0,on:x.on!==false}));renderRems();}
+}
+/* 待办 / To-dos */
+function renderTodos(){
+  const open=todos.filter(x=>!x.done).length,today=ymd(new Date());$('tdCount').textContent=open+' 未完成 / '+todos.length;
+  const rows=todos.map((it,i)=>{
+    const row=el('li','pl'),cb=el('input');cb.type='checkbox';cb.checked=it.done;cb.ariaLabel='完成';cb.onchange=()=>{const list=todos.map(x=>({...x}));list[i].done=cb.checked;saveTodos(list);};
+    const m=el('div','bm'),bt=el('div','bt'+(it.done?' done':''),it.text);m.append(bt);
+    if(it.due){const late=!it.done&&it.due<today;m.append(el('div','bs'+(late?' late':''),'截止 '+it.due+(it.due===today?' · 今天':late?' · 已逾期':'')));}
+    row.append(cb,m);
+    if(i>0)button(row,'↑',()=>moveTodo(i,-1));if(i<todos.length-1)button(row,'↓',()=>moveTodo(i,1));
+    iconButton(row,'编辑','i-edit',()=>editTodo(i));iconButton(row,'删除','i-del',()=>{if(confirm('删除待办“'+it.text+'”？'))saveTodos(todos.filter((_,j)=>j!==i));});return row;
+  });
+  if(!rows.length)rows.push(el('li','empty','还没有待办'));
+  $('tdList').replaceChildren(...rows);$('tdAdd').disabled=todos.length>=60;$('tdActs').hidden=!$('tdForm').hidden;
+}
+async function saveTodos(list){const ok=await planPut('todo',list);if(ok)todos=list;renderTodos();return ok;}
+function moveTodo(i,d){const list=todos.slice(),t=list[i];list[i]=list[i+d];list[i+d]=t;saveTodos(list);}
+function editTodo(i){tdEdit=i;const it=i>=0?todos[i]:{text:'',due:''};$('tdText').value=it.text;$('tdDue').value=it.due;$('tdForm').hidden=false;$('tdActs').hidden=true;$('tdText').focus();}
+function closeTodo(){tdEdit=-1;$('tdForm').hidden=true;renderTodos();}
+$('tdAdd').onclick=()=>editTodo(-1);$('tdCancel').onclick=closeTodo;
+$('tdClear').onclick=()=>{const n=todos.filter(x=>x.done).length;if(!n)return toast('没有已完成的待办');if(confirm('清除 '+n+' 项已完成的待办？'))saveTodos(todos.filter(x=>!x.done));};
+$('tdForm').onsubmit=async e=>{e.preventDefault();const text=$('tdText').value.trim(),due=$('tdDue').value||'';
+  if(!text||bytes(text)>120)return toast('内容须为 1–120 字节（约 40 个汉字）',true);
+  const list=todos.map(x=>({...x}));if(tdEdit>=0){list[tdEdit].text=text;list[tdEdit].due=due;}else{if(list.length>=60)return toast('最多 60 项',true);list.push({text,due,done:false});}
+  if(await saveTodos(list))closeTodo();};
+/* 便签 / Notes */
+const sortMemos=l=>l.slice().sort((a,b)=>(b.pinned-a.pinned)||(b.time-a.time));
+function renderMemos(){
+  $('mmCount').textContent=memos.length+' / 40';$('mmAdd').disabled=memos.length>=40;$('mmAdd').hidden=!$('mmForm').hidden;
+  const rows=memos.map((it,i)=>{
+    const row=el('li','pl'),m=el('div','bm');m.append(el('div','bt pre',it.text),el('div','bs',(it.pinned?'置顶 · ':'')+(it.time?ymd(new Date(it.time*1000)):'')));row.append(m);
+    button(row,it.pinned?'取消置顶':'置顶',()=>{const list=memos.map(x=>({...x}));list[i].pinned=!list[i].pinned;saveMemos(list);});
+    iconButton(row,'编辑','i-edit',()=>editMemo(i));iconButton(row,'删除','i-del',()=>{if(confirm('删除这张便签？'))saveMemos(memos.filter((_,j)=>j!==i));});return row;
+  });
+  if(!rows.length)rows.push(el('li','empty','还没有便签'));
+  $('mmList').replaceChildren(...rows);
+}
+async function saveMemos(list){list=sortMemos(list);const ok=await planPut('memo',list);if(ok)memos=list;renderMemos();return ok;}
+function editMemo(i){mmEdit=i;const it=i>=0?memos[i]:{text:'',pinned:false};$('mmText').value=it.text;$('mmPin').checked=it.pinned;$('mmForm').hidden=false;$('mmAdd').hidden=true;$('mmText').focus();}
+function closeMemo(){mmEdit=-1;$('mmForm').hidden=true;renderMemos();}
+$('mmAdd').onclick=()=>editMemo(-1);$('mmCancel').onclick=closeMemo;
+$('mmForm').onsubmit=async e=>{e.preventDefault();const text=$('mmText').value.replace(/\r/g,'').trim(),pinned=$('mmPin').checked;
+  if(!text||bytes(text)>1000)return toast('内容须为 1–1000 字节（约 330 个汉字），现在 '+bytes(text)+' 字节',true);
+  const list=memos.map(x=>({...x}));if(mmEdit>=0){list[mmEdit].text=text;list[mmEdit].pinned=pinned;}else{if(list.length>=40)return toast('最多 40 张',true);list.push({text,pinned,time:Math.floor(Date.now()/1000)});}
+  if(await saveMemos(list))closeMemo();};
+/* 日程提醒 / Reminders */
+const remKey=r=>r.date+' '+r.time;
+function remNext(r,now=new Date()){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(r.date),t=/^(\d{2}):(\d{2})$/.exec(r.time);if(!m||!t)return null;
+  let d=new Date(+m[1],m[2]-1,+m[3],+t[1],+t[2]);const step=r.repeat===1?1:r.repeat===2?7:0;
+  if(d<now&&step){const k=Math.ceil((now-d)/(step*864e5));d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+k*step,+t[1],+t[2]);}
+  return d<now?null:d;
+}
+function renderRems(){
+  $('rmCount').textContent=rems.length+' / 16';$('rmAdd').disabled=rems.length>=16;$('rmAdd').hidden=!$('rmForm').hidden;
+  const W=['日','一','二','三','四','五','六'];
+  const rows=rems.map((it,i)=>{
+    const row=el('li','pl'),m=el('div','bm'),n=remNext(it);
+    const sw=el('button','sw'+(it.on?' on':''));sw.type='button';sw.role='switch';sw.ariaLabel='启用';sw.ariaChecked=String(it.on);
+    sw.onclick=()=>{const list=rems.map(x=>({...x}));list[i].on=!list[i].on;saveRems(list);};
+    m.append(el('div','bt',it.title),el('div','bs',(n?'下次 '+ymd(n)+' 周'+W[n.getDay()]+' '+pad(n.getHours())+':'+pad(n.getMinutes()):'已过 · '+it.date+' '+it.time)+' · '+REPEAT[it.repeat]));
+    row.append(m,sw);iconButton(row,'编辑','i-edit',()=>editRem(i));iconButton(row,'删除','i-del',()=>{if(confirm('删除提醒“'+it.title+'”？'))saveRems(rems.filter((_,j)=>j!==i));});return row;
+  });
+  if(!rows.length)rows.push(el('li','empty','还没有提醒'));
+  $('rmList').replaceChildren(...rows);
+}
+async function saveRems(list){list=list.slice().sort((a,b)=>remKey(a)<remKey(b)?-1:remKey(a)>remKey(b)?1:0);const ok=await planPut('remind',list);if(ok)rems=list;renderRems();return ok;}
+function editRem(i){rmEdit=i;const now=new Date(),it=i>=0?rems[i]:{title:'',date:ymd(now),time:pad((now.getHours()+1)%24)+':00',repeat:0,on:true};
+  $('rmTitle').value=it.title;$('rmDate').value=it.date;$('rmTime').value=it.time;$('rmRepeat').value=String(it.repeat);$('rmOn').checked=it.on;$('rmForm').hidden=false;$('rmAdd').hidden=true;$('rmTitle').focus();}
+function closeRem(){rmEdit=-1;$('rmForm').hidden=true;renderRems();}
+$('rmAdd').onclick=()=>editRem(-1);$('rmCancel').onclick=closeRem;
+$('rmForm').onsubmit=async e=>{e.preventDefault();const title=$('rmTitle').value.trim(),date=$('rmDate').value,time=($('rmTime').value||'').slice(0,5);
+  if(!title||bytes(title)>48)return toast('标题须为 1–48 字节（约 16 个汉字）',true);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}$/.test(time))return toast('请选择日期和时间',true);
+  const item={title,date,time,repeat:+$('rmRepeat').value||0,on:$('rmOn').checked},list=rems.slice();
+  if(rmEdit>=0)list[rmEdit]=item;else{if(list.length>=16)return toast('最多 16 条',true);list.push(item);}
+  if(await saveRems(list))closeRem();};
+/* ---- 家居实体、书架分类、备份 / Home entities, shelf categories, backup ---- */
+// 都走 /ajie?k=ha_entities|shelves|backup：GET 读，POST 整份写。/ All via /ajie?k=…: GET reads, POST writes the whole set.
+const HA_KINDS=['传感器','开关','天气','日历'],u8len=s=>new TextEncoder().encode(s).length;let haItems=[],haEdit=-1,shCats=[];
+async function extGet(k){const r=await request('/ajie?k='+k);if(r.status===404)return null;if(r.status!==200)throw Error(r.body.error||'无法读取');return r.body;}
+async function extPut(k,body){try{const r=await jsonPost('/ajie?k='+k,body);if(r.status!==200)throw Error(r.body.error||'保存失败');toast('已保存');return true;}catch(e){toast(e.message,true);return false;}}
+async function loadExt(){
+  const ha=await extGet('ha_entities').catch(()=>null);$('haCard').hidden=!ha;
+  if(ha){haItems=(ha.items||[]).map(x=>({id:String(x.id),name:String(x.name||''),kind:+x.kind||0}));renderHa();}
+  const sh=await extGet('shelves').catch(()=>null);$('shCard').hidden=!sh;
+  if(sh){shCats=(sh.cats||[]).map(x=>({id:String(x.id),name:String(x.name||''),folder:!!x.folder,books:+x.books||0}));renderSh();}
+}
+function renderHa(){
+  $('haCount').textContent=haItems.length+' / 12';$('haAdd').hidden=!$('haForm').hidden||haItems.length>=12;
+  const rows=haItems.map((it,i)=>{const row=el('li','cd'),m=el('div','bm');m.append(el('div','bt',it.name||it.id),el('div','bs',(HA_KINDS[it.kind]||'')+' · '+it.id));row.append(m);
+    if(i)button(row,'上移',()=>{const l=haItems.slice();[l[i-1],l[i]]=[l[i],l[i-1]];saveHa(l);});
+    iconButton(row,'编辑','i-edit',()=>editHa(i));iconButton(row,'删除','i-del',()=>{if(confirm('删除“'+(it.name||it.id)+'”？'))saveHa(haItems.filter((_,j)=>j!==i));});return row;});
+  if(!rows.length)rows.push(el('li','empty','还没有实体'));$('haList').replaceChildren(...rows);
+}
+async function saveHa(list){if(await extPut('ha_entities',{items:list}))haItems=list;renderHa();return true;}
+function editHa(i){haEdit=i;const it=i>=0?haItems[i]:{id:'',name:'',kind:0};$('haId').value=it.id;$('haName').value=it.name;$('haKind').value=String(it.kind);$('haForm').hidden=false;renderHa();}
+function closeHa(){haEdit=-1;$('haForm').hidden=true;renderHa();}
+$('haAdd').onclick=()=>editHa(-1);$('haCancel').onclick=closeHa;
+// 按实体前缀猜类型。/ Guess the kind from the entity prefix.
+$('haId').oninput=()=>{const d=$('haId').value.trim().split('.')[0];$('haKind').value=/^(switch|light|fan|input_boolean|automation|script|scene|cover|media_player|button|siren|humidifier)$/.test(d)?'1':d==='weather'?'2':d==='calendar'?'3':'0';};
+$('haForm').onsubmit=async e=>{e.preventDefault();const id=$('haId').value.trim().toLowerCase(),name=$('haName').value.trim(),kind=+$('haKind').value;
+  if(!/^[a-z0-9_]+\.[a-z0-9_]+$/.test(id)||id.length>63)return toast('实体 ID 形如 sensor.living_temp',true);
+  if(u8len(name)>39)return toast('显示名最多 39 字节（约 13 个汉字）',true);
+  const list=haItems.slice(),item={id,name,kind};if(haEdit>=0)list[haEdit]=item;else list.push(item);
+  if(await extPut('ha_entities',{items:list})){haItems=list;closeHa();}};
+function renderSh(){
+  $('shCount').textContent=shCats.length?shCats.length+' 个':'';
+  const rows=shCats.map((c,i)=>{const row=el('li','cd'),m=el('div','bm');m.append(el('div','bt',c.name||c.id),el('div','bs',(c.folder?'文件夹 '+c.id:'手动分类')+' · '+c.books+' 本'));row.append(m);
+    iconButton(row,'改名','i-edit',()=>{const n=prompt('“'+c.id+'”的显示名（留空用原名）',c.name);if(n==null)return;if(u8len(n.trim())>39)return toast('最多 39 字节',true);const l=shCats.map(x=>({...x}));l[i].name=n.trim();saveSh(l);});
+    if(!c.folder)iconButton(row,'删除','i-del',()=>{if(confirm('删除分类“'+(c.name||c.id)+'”？书不会被删除。'))saveSh(shCats.filter((_,j)=>j!==i));});return row;});
+  if(!rows.length)rows.push(el('li','empty','还没有分类'));$('shList').replaceChildren(...rows);
+}
+async function saveSh(list){if(await extPut('shelves',{cats:list.map(c=>({id:c.id,name:c.name}))})){shCats=list;loadExt().catch(()=>{});}renderSh();}
+$('shAdd').onclick=()=>{const n=$('shNew').value.trim();if(!n)return;if(u8len(n)>39||/["\\/]/.test(n))return toast('名字最多 39 字节，不能含 / \\ "',true);
+  if(shCats.some(c=>c.id===n||c.name===n))return toast('已有这个分类',true);$('shNew').value='';saveSh(shCats.concat([{id:n,name:'',folder:false,books:0}]));};
+$('bkDown').onclick=async()=>{const b=$('bkDown');b.disabled=true;
+  try{const r=await fetch('/ajie?k=backup');if(r.status!==200)throw Error('备份失败，请重试');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a'),d=new Date(),p=n=>String(n).padStart(2,'0');
+    a.download='ajie-backup-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+'.json';a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);toast('已下载');}
+  catch(e){toast(e.message,true);}finally{b.disabled=false;}};
+$('bkUp').onclick=()=>$('bkFile').click();
+$('bkFile').onchange=async()=>{const f=$('bkFile').files[0];$('bkFile').value='';if(!f)return;if(f.size>3*1024*1024)return toast('文件太大（最多 3 MB）',true);
+  let o=null;try{o=JSON.parse(await f.text());}catch(e){}if(!o||o.format!=='ajie-backup')return toast('这不是 AJie 的备份文件',true);
+  try{const r=await jsonPost('/ajie?k=backup',o);if(r.status!==200)throw Error(r.body.error||'上传失败');toast('已存到设备：请在设备「备份 → 从 TF 卡恢复」里恢复');}catch(e){toast(e.message,true);}};
+/* 生活：习惯打卡和记账本，走 /ajie?k=habits|ledger（GET 读；POST 习惯整表 {items}，记账 {add} / {del}）。
+   Life: habits and ledger via /ajie?k=habits|ledger (GET reads; POST habits {items}, ledger {add} / {del}). */
+let habits=null,ledger=null,lgShow=20;
+async function lifeGet(k){const r=await request('/ajie?k='+k);if(r.status===404)return null;if(r.status!==200)throw Error(r.body.error||'无法读取');return r.body;}
+async function lifePost(k,body){const r=await jsonPost('/ajie?k='+k,body);if(r.status!==200)throw Error(r.body.error||'保存失败');}
+async function loadLife(){let h,l;try{h=await lifeGet('habits');l=await lifeGet('ledger');}catch(e){return toast(e.message,true);}$('lifeOff').hidden=!!(h||l);$('hbCard').hidden=!h;$('lgCard').hidden=!l;if(h){habits=h;renderHabits();}if(l){ledger=l;renderLedger();}}
+function renderHabits(){
+  const it=habits.items||[];$('hbCount').textContent=it.length+' / 8'+(habits.dated?'':' · 设备未对时');
+  const rows=it.map((h,i)=>{const row=el('li','cd'),m=el('div','bm'),done=(h.log||[]).filter(v=>v>=h.goal).length;
+    m.append(el('div','bt',h.name+(h.goal>1?' ×'+h.goal:'')),el('div','bs','今天 '+h.today+(h.goal>1?' / '+h.goal:'')+' · 近 35 天完成 '+done+' 天'));row.append(m);
+    if(i>0)button(row,'↑',()=>{const b=it.slice();[b[i-1],b[i]]=[b[i],b[i-1]];saveHabits(b);});
+    iconButton(row,'删除','i-del',()=>{if(it.length<2)return toast('至少保留 1 个习惯',true);if(confirm('删除习惯“'+h.name+'”？它的打卡记录也会删掉。'))saveHabits(it.filter((_,j)=>j!==i));});return row;});
+  $('hbList').replaceChildren(...rows);
+  const used=new Set(it.map(h=>h.name));
+  $('hbPre').replaceChildren(...(habits.presets||[]).filter(p=>!used.has(p.name)).map(p=>button($('hbPre'),p.name+(p.goal>1?' ×'+p.goal:''),()=>addHabit(p.name,p.goal))));
+  $('hbAdd').disabled=it.length>=8;
+}
+async function saveHabits(list){try{await lifePost('habits',{items:list.map(h=>({name:h.name,goal:Math.min(20,Math.max(1,h.goal|0))}))});toast('已保存');}catch(e){toast(e.message,true);}await loadLife();}
+function addHabit(name,goal){const it=habits.items||[];name=name.trim();if(!name)return;if(u8len(name)>39)return toast('名称太长（最多约 13 个汉字）',true);if(it.length>=8)return toast('最多 8 个习惯',true);if(it.some(h=>h.name===name))return toast('已经有这个习惯',true);saveHabits([...it,{name,goal}]);}
+$('hbAdd').onclick=()=>{addHabit($('hbName').value,+$('hbGoal').value||1);$('hbName').value='';};
+const yuan=v=>'¥'+(+v).toFixed(2);
+function renderLedger(){
+  const cats=ledger.cats||[],items=ledger.items||[];
+  if(!$('lgCat').options.length)$('lgCat').replaceChildren(...cats.map(c=>{const o=el('option','',c);o.value=c;return o;}));
+  if(!$('lgDate').value)$('lgDate').value=ymd(new Date());
+  const ym=ymd(new Date()).slice(0,7),mon=items.filter(x=>String(x.date).slice(0,7)===ym),total=mon.reduce((s,x)=>s+x.amount,0);
+  $('lgSum').textContent=ledger.card?'本月 '+yuan(total)+' · '+mon.length+' 笔':'需要 TF 卡';
+  const by={};for(const x of mon)by[x.cat]=(by[x.cat]||0)+x.amount;
+  $('lgCats').replaceChildren(...Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([k,v])=>{const d=el('div','num');d.append(el('b','',yuan(v)),el('span','',k+' '+Math.round(v*100/(total||1))+'%'));return d;}));
+  const rows=items.slice(0,lgShow).map(x=>{const row=el('li','cd'),m=el('div','bm');m.append(el('div','bt',yuan(x.amount)+' · '+x.cat),el('div','bs',x.date+(x.note?' · '+x.note:'')));row.append(m);
+    iconButton(row,'删除','i-del',async()=>{if(!confirm('删除这笔记录？\n'+x.date+' '+x.cat+' '+yuan(x.amount)))return;try{await lifePost('ledger',{del:x.id});toast('已删除');}catch(e){toast(e.message,true);}loadLife();});return row;});
+  if(!rows.length)rows.push(el('li','empty','还没有记录'));
+  $('lgList').replaceChildren(...rows);$('lgMore').hidden=items.length<=lgShow;$('lgForm').hidden=!ledger.card;$('lgCsv').disabled=!items.length;
+}
+$('lgForm').onsubmit=async e=>{e.preventDefault();const note=$('lgNote').value.trim();if(u8len(note)>63)return toast('备注太长（最多约 21 个汉字）',true);
+  try{await lifePost('ledger',{add:{date:$('lgDate').value,amount:$('lgAmt').value,cat:$('lgCat').value,note}});$('lgAmt').value='';$('lgNote').value='';toast('已记一笔');}catch(e2){toast(e2.message,true);}loadLife();};
+$('lgMore').onclick=()=>{lgShow+=50;renderLedger();};
+$('lgCsv').onclick=()=>{const q=s=>'"'+String(s).replace(/"/g,'""')+'"',lines=['日期,金额,分类,备注',...(ledger.items||[]).slice().reverse().map(x=>[x.date,(+x.amount).toFixed(2),q(x.cat),q(x.note)].join(','))];
+  const a=el('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')+'\r\n'],{type:'text/csv'}));a.download='ajie-ledger.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);};
+let start='home';try{start=localStorage.getItem('ajie-tab')||'home';}catch(e){}tab(TABS.includes(start)?start:'home');
+info().then(()=>{lock(false);if(current==='saver')tab('saver');if(policy.assets_ok===false){tab('upd');toast('设备缺少资源镜像（内置字体）：请在“固件升级”里上传 assets.bin',true);}return loadBooks();}).catch(e=>$('info').textContent=e.message+'，请刷新重试。');
+</script>
+<script>
+/* AJie 订阅 / 稍后读 / 微信读书笔记：/ajie?k=subs|subs_run|later|wrnotes|wrnote_<n>。
+   AJie feeds, read-later and WeRead notes over /ajie?k=subs|subs_run|later|wrnotes|wrnote_<n>. */
+(()=>{
+const PRESETS=[['维基百科·特色条目','https://zh.wikipedia.org/w/api.php?action=featuredfeed&feed=featured&feedformat=atom'],
+['维基百科·典范条目（英文）','https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=featured&feedformat=atom'],
+['阮一峰的网络日志（CC BY-NC-ND）','https://www.ruanyifeng.com/blog/atom.xml']];
+let cfg=null,timer=null;
+const get=async k=>{const r=await request('/ajie?k='+k);if(r.status!==200)throw Error(r.body.error||'无法读取');return r.body;};
+const post=async(k,b)=>{const r=await jsonPost('/ajie?k='+k,b);if(r.status!==200)throw Error(r.body.error||'设备未接受');return r.body;};
+for(const [n,u] of PRESETS){const o=el('option','',n);o.value=u;$('fdPreset').append(o);}
+for(const n of [1,3,5,7,14,30]){const o=el('option','',n+' 期');o.value=n;$('fdKeep').append(o);}
+$('fdPreset').onchange=()=>{const o=$('fdPreset').selectedOptions[0];if(o.value){$('fdUrl').value=o.value;$('fdName').value=o.textContent;}};
+function day(d){return d?(Math.floor(d/100)%100)+' 月 '+(d%100)+' 日':'还没有';}
+function render(){
+  const L=$('fdList');L.replaceChildren();
+  if(!cfg.feeds.length)L.append(el('li','empty','还没有订阅源'));
+  cfg.feeds.forEach((f,i)=>{const row=el('li','fd'),m=el('div','bm');m.append(el('div','bt',f.name),el('div','bs',f.url));row.append(m);
+    const max=el('select');for(const n of [3,5,10,20,30,50]){const o=el('option','','每期 '+n+' 篇');o.value=n;max.append(o);}max.value=f.max;max.onchange=()=>{f.max=+max.value;};row.append(max);
+    for(const [k,t] of [['full','抓全文'],['img','插图']]){const lb=el('label'),c=el('input');c.type='checkbox';c.checked=!!f[k];c.onchange=()=>{f[k]=c.checked;};lb.append(c,t);row.append(lb);}
+    iconButton(row,'删除','i-del',()=>{cfg.feeds.splice(i,1);render();});L.append(row);});
+  $('fdKeep').value=cfg.keep;$('fdAuto').className=cfg.auto?'sw on':'sw';$('ltImg').checked=!!cfg.later_img;
+  const s=cfg.status||{};$('fdState').textContent=s.running?(s.msg||'正在更新…'):'上次更新：'+day(s.last_day);
+  $('fdBooks').textContent=(cfg.books||[]).length?'设备上已有 '+cfg.books.length+' 期':'';$('fdRun').disabled=!!s.running;
+}
+async function load(){cfg=await get('subs');cfg.feeds=cfg.feeds||[];render();if(cfg.status&&cfg.status.running){clearTimeout(timer);timer=setTimeout(()=>{if(current==='feeds')load().catch(()=>{});},3000);}}
+async function save(quiet){cfg.keep=+$('fdKeep').value;cfg.later_img=$('ltImg').checked;const b={keep:cfg.keep,auto:cfg.auto,later_img:cfg.later_img,feeds:cfg.feeds};await post('subs',b);if(!quiet)toast('已保存');}
+$('fdAuto').onclick=()=>{cfg.auto=!cfg.auto;render();};
+$('fdForm').onsubmit=e=>{e.preventDefault();const url=$('fdUrl').value.trim(),name=$('fdName').value.trim();
+  if(!/^https?:\/\//.test(url))return toast('地址要以 http:// 或 https:// 开头',true);if(cfg.feeds.length>=16)return toast('最多 16 个订阅源',true);
+  if(bytes(name)>46)return toast('名称太长',true);cfg.feeds.push({name:name||new URL(url).host,url,max:10,full:false,img:false});
+  $('fdUrl').value=$('fdName').value='';$('fdPreset').value='';render();save().catch(x=>toast(x.message,true));};
+$('fdSave').onclick=()=>save().catch(x=>toast(x.message,true));
+$('fdRun').onclick=async()=>{try{await save(true);await post('subs_run',{});toast('设备开始更新');setTimeout(()=>load().catch(()=>{}),1500);}catch(x){toast(x.message==='保存失败，请重试'?'设备没有连上外网（热点模式不能更新）':x.message,true);}};
+async function loadLater(){const d=await get('later'),L=$('ltList');L.replaceChildren();(d.items||[]).forEach((it,i)=>{const row=el('li','fd'),m=el('div','bm');m.append(el('div','bt',it.title||it.url),el('div','bs','等待抓取'+(it.tries?' · 已试 '+it.tries+' 次':'')));row.append(m);iconButton(row,'移除','i-del',async()=>{try{await post('later',{remove:i});await loadLater();}catch(x){toast(x.message,true);}});L.append(row);});
+  $('ltState').textContent=(d.items||[]).length?(d.items.length+' 篇待抓取'):((d.books||[]).length?'设备上有 '+d.books.length+' 篇':'');}
+$('ltSend').onclick=async()=>{const url=$('ltUrl').value.trim(),text=$('ltText').value.trim(),title=$('ltTitle').value.trim();
+  if(!url&&!text)return toast('填网址或粘贴文字',true);if(url&&!/^https?:\/\//.test(url))return toast('网址要以 http:// 或 https:// 开头',true);
+  try{if(cfg&&cfg.later_img!==$('ltImg').checked)await save(true);await post('later',text?{text,title}:{url,title});$('ltUrl').value=$('ltText').value=$('ltTitle').value='';toast(text?'已存进书架「稍后读」':'已加入队列');await loadLater();}catch(x){toast(x.message,true);}};
+async function loadNotes2(){const d=await get('wrnotes'),L=$('wnList');L.replaceChildren();$('wnState').textContent=d.running?'正在同步…':((d.items||[]).length?d.items.length+' 本':'');
+  if(!(d.items||[]).length)L.append(el('li','empty','还没有同步过笔记'));
+  (d.items||[]).forEach((n,i)=>{const row=el('li','fd'),m=el('div','bm');m.append(el('div','bt',n));row.append(m);
+    iconButton(row,'下载 Markdown','i-dl',async()=>{try{const x=await get('wrnote_'+i),a=el('a');a.href=URL.createObjectURL(new Blob([x.md],{type:'text/markdown;charset=utf-8'}));a.download=x.name+'.md';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}catch(e){toast(e.message,true);}});L.append(row);});
+  if(d.running){setTimeout(()=>{if(current==='feeds')loadNotes2().catch(()=>{});},3000);}}
+$('wnSync').onclick=async()=>{try{await post('wrnotes',{});toast('设备开始同步笔记');setTimeout(()=>loadNotes2().catch(()=>{}),1500);}catch(x){toast(x.message==='保存失败，请重试'?'设备没有连上外网':x.message,true);}};
+function open(){load().catch(x=>$('fdState').textContent=x.message);loadLater().catch(x=>$('ltState').textContent=x.message);loadNotes2().catch(x=>$('wnState').textContent=x.message);}
+const prev=tab;tab=function(n){prev(n);if(n==='feeds')open();};$('tab-feeds').onclick=()=>tab('feeds');
+if(current==='feeds')open();
+})();
+</script>
+<script>
+/* AJie 卡片盒：卡组在浏览器 localStorage 里编辑，保存时生成 TSV（正面\t\t背面\t备注）以 <名字>.cards.txt 走图书上传，
+   设备进「卡片盒」时搬进 words/cards。/ AJie flash cards: decks are edited in localStorage and saved as a TSV
+   (front\t\tback\tnote) uploaded as <name>.cards.txt; the device moves it into words/cards. */
+(()=>{
+const KEY='ajie-cards';let decks={},cur='';
+try{decks=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){decks={};}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(decks));}catch(e){toast('浏览器存不下了',true);}};
+const clean=s=>String(s||'').replace(/\t/g,' ').replace(/\r?\n/g,'\\n').trim();
+const fileName=n=>n.replace(/[\\/:*?"<>|]/g,'_').slice(0,36);
+function render(){
+  const sel=$('ckDeck');sel.replaceChildren();const names=Object.keys(decks).sort();
+  if(!names.length){const o=el('option','','（先新建卡组）');o.value='';sel.append(o);}
+  for(const n of names){const o=el('option','',n+'（'+decks[n].length+' 张）');o.value=n;sel.append(o);}
+  if(!decks[cur])cur=names[0]||'';sel.value=cur;
+  const L=$('ckList');L.replaceChildren();const cards=decks[cur]||[];$('ckCount').textContent=cur?cards.length+' 张':'';
+  if(cur&&!cards.length)L.append(el('li','empty','还没有卡片'));
+  cards.forEach((c,i)=>{const row=el('li','fd'),m=el('div','bm');
+    const f=el('input','field');f.value=c.f;f.maxLength=60;f.onchange=()=>{if(bytes(f.value)>60){toast('正面最多约 20 个汉字',true);f.value=c.f;return;}c.f=f.value;keep();};
+    const b=el('textarea','field');b.value=c.b;b.rows=2;b.onchange=()=>{if(bytes(b.value)>700){toast('背面太长（最多约 230 个汉字）',true);b.value=c.b;return;}c.b=b.value;keep();};
+    m.append(f,b);row.append(m);iconButton(row,'删除','i-del',()=>{cards.splice(i,1);keep();render();});L.append(row);});
+}
+$('ckDeck').onchange=()=>{cur=$('ckDeck').value;render();};
+$('ckNew').onclick=()=>{const n=(prompt('卡组名称')||'').trim();if(!n)return;if(bytes(n)>40)return toast('名称太长',true);if(!decks[n])decks[n]=[];cur=n;keep();render();};
+$('ckAdd').onclick=()=>{if(!cur)return toast('先新建卡组',true);const f=$('ckFront').value.trim(),b=$('ckBack').value.trim();
+  if(!f)return toast('正面不能空',true);if(bytes(f)>60)return toast('正面最多约 20 个汉字',true);if(bytes(b)>700)return toast('背面太长',true);
+  if(decks[cur].length>=2000)return toast('一个卡组最多 2000 张',true);decks[cur].push({f,b});keep();$('ckFront').value=$('ckBack').value='';$('ckFront').focus();render();};
+$('ckBack').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('ckAdd').click();}};
+const tsv=()=>'# title: '+cur+'\n'+(decks[cur]||[]).map(c=>clean(c.f)+'\t\t'+clean(c.b)).join('\n')+'\n';
+$('ckSave').onclick=async()=>{if(!cur||!(decks[cur]||[]).length)return toast('卡组是空的',true);
+  try{const file=new File([tsv()],fileName(cur)+'.cards.txt',{type:'text/plain'});const r=await upload(file,true,'book');
+    if(r.status!==200)throw Error(r.body.error||'保存失败');toast('已保存，在设备「卡片盒」里复习');}catch(x){toast(x.message,true);}};
+$('ckExport').onclick=()=>{if(!cur)return;const a=el('a');a.href=URL.createObjectURL(new Blob([tsv()],{type:'text/tab-separated-values;charset=utf-8'}));a.download=fileName(cur)+'.tsv';a.click();};
+$('ckImport').onclick=()=>$('ckFile').click();
+$('ckFile').onchange=async()=>{const f=$('ckFile').files[0];if(!f)return;const text=await f.text();let name=f.name.replace(/\.(cards\.txt|tsv|txt)$/i,'');const cards=[];
+  for(const line of text.split(/\r?\n/)){if(line.startsWith('# title:')){name=line.slice(8).trim()||name;continue;}if(!line.trim()||line[0]==='#')continue;
+    const c=line.split('\t');const front=c[0].trim(),back=(c.length>=3?c[2]:c[1]||'').replace(/\\n/g,'\n').trim();if(front)cards.push({f:front.slice(0,60),b:back});}
+  if(!cards.length)return toast('文件里没有卡片',true);decks[name]=cards;cur=name;keep();render();toast('已导入 '+cards.length+' 张');$('ckFile').value='';};
+render();
+})();
+</script>
+<script>
+/* AJie 用户与主题：/ajie?k=users（GET 列表，POST {rename:{id,name}}）、/ajie?k=theme（GET 导出，POST 导入）、
+   /ajie?k=poems（POST {text}）。/ AJie users and theme over /ajie?k=users|theme|poems. */
+(()=>{
+const PRESETS=[['经典方块',{icon:0,deco:1,clock:0}],['极简',{icon:0,deco:0,clock:1}],['实心',{icon:1,deco:1,clock:0}],['丰富',{icon:1,deco:2,clock:0}],['大组件',{icon:0,deco:1,clock:1}]];
+const b8=s=>new TextEncoder().encode(s).length;let th=null;
+async function get(k){const r=await request('/ajie?k='+k);if(r.status===404)return null;if(r.status!==200)throw Error(r.body.error||'无法读取');return r.body;}
+async function put(k,b,ok){try{const r=await jsonPost('/ajie?k='+k,b);if(r.status!==200)throw Error(r.body.error||'设备未接受');toast(ok||'已保存');return true;}catch(e){toast(e.message,true);return false;}}
+function renderUsers(u){
+  $('usCard').hidden=!u;if(!u)return;$('usCount').textContent=u.users.length+' / 4'+(u.ext?'':'（旧分区表，只能用默认用户）');
+  $('usList').replaceChildren(...u.users.map(x=>{const row=el('li','cd'),m=el('div','bm');
+    m.append(el('div','bt',x.avatar+'  '+x.name),el('div','bs',(x.id===u.cur?'使用中':'')+(x.kid?(x.id===u.cur?' · ':'')+'儿童模式':'')||(x.id?'用户 '+(x.id+1):'默认用户')));row.append(m);
+    iconButton(row,'改名','i-edit',async()=>{const n=prompt('“'+x.name+'”的新名字（中文可，最多 27 字节）',x.name);if(n==null)return;const t=n.trim();
+      if(!t)return;if(b8(t)>27)return toast('最多 27 字节（约 9 个汉字）',true);if(await put('users',{rename:{id:x.id,name:t}},'已改名'))load();});return row;}));
+}
+function renderTheme(t){
+  $('thCard').hidden=!t;if(!t)return;th=t;$('thIcon').value=String(t.icon);$('thDeco').value=String(t.deco);$('thClock').value=String(t.clock);$('thPoems').value=String(t.poems);
+  const packs=[''].concat(t.packs||[]);if(t.pack&&!packs.includes(t.pack))packs.push(t.pack);
+  $('thPack').replaceChildren(...packs.map(p=>{const o=el('option','',p||'全部图片（根目录）');o.value=p;return o;}));$('thPack').value=t.pack||'';
+  $('thPoems').options[1].textContent='自定义'+(t.poem_count?'（'+t.poem_count+' 首）':'（还没上传）');
+}
+async function load(){renderUsers(await get('users').catch(()=>null));renderTheme(await get('theme').catch(()=>null));}
+$('thPresets').replaceChildren(...PRESETS.map(([n,v])=>{const b=el('button','mini',n);b.type='button';b.onclick=async()=>{if(await put('theme',v,'已应用「'+n+'」，回到设备首页可见'))load();};return b;}));
+for(const [id,k] of [['thIcon','icon'],['thDeco','deco'],['thClock','clock'],['thPoems','poems']])$(id).onchange=()=>put('theme',{[k]:+$(id).value});
+$('thPack').onchange=()=>put('theme',{pack:$('thPack').value});
+$('thExport').onclick=()=>{if(!th)return;const o={ajie_theme:1,icon:th.icon,deco:th.deco,clock:th.clock,poems:th.poems,pack:th.pack};
+  const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,1)],{type:'application/json'}));a.download='ajie-theme.json';a.click();};
+$('thImport').onclick=()=>$('thFile').click();
+$('thFile').onchange=async()=>{const f=$('thFile').files[0];$('thFile').value='';if(!f)return;let o;try{o=JSON.parse(await f.text());}catch(e){return toast('不是有效的 JSON',true);}
+  const v={};for(const k of ['icon','deco','clock','poems'])if(Number.isInteger(o[k]))v[k]=o[k];if(typeof o.pack==='string')v.pack=o.pack;
+  if(!Object.keys(v).length)return toast('文件里没有主题',true);if(await put('theme',v,'主题已导入'))load();};
+$('thPoemFile').onclick=()=>$('thPoemPick').click();
+$('thPoemPick').onchange=async()=>{const f=$('thPoemPick').files[0];$('thPoemPick').value='';if(f)$('thPoemText').value=await f.text();};
+$('thPoemSave').onclick=async()=>{const t=$('thPoemText').value.trim();if(!t)return toast('先写几行诗句',true);if(b8(t)>30000)return toast('太长了（最多约 1 万字）',true);
+  if(await put('poems',{text:t},'已上传，开机诗句改为自定义'))load();};
+{const prev3=tab;tab=function(n){prev3(n);if(n==='device')load().catch(()=>{});};}
+if(!$('pane-device').hidden)load().catch(()=>{});
+})();
+</script>
+<script>
+(function(){
+/* AJie 传书 2：底部导航、新手引导、首页仪表盘、搜索、批量管理、在线更新、透明叠图。纯原生，无外部资源。 */
+const G={home:'send',books:'shelf',stats:'read',notes:'read',feeds:'read',device:'dev',saver:'dev',fonts:'dev',plan:'dev',life:'dev',net:'dev',upd:'dev',tools:'dev',help:'help'};
+const SUB={read:[['stats','统计'],['notes','书摘'],['feeds','订阅与笔记']],dev:[['device','偏好'],['saver','屏保与叠图'],['fonts','字体'],['plan','效率'],['life','生活'],['net','网络'],['upd','更新'],['tools','备份与工具']]};
+const LBL={home:'传书',books:'书架',stats:'阅读统计',notes:'书摘',feeds:'订阅与笔记',device:'设备偏好',saver:'屏保与叠图',fonts:'字体',plan:'效率',life:'生活',net:'网络与存储',upd:'更新',tools:'备份与工具',help:'帮助'};
+const last={send:'home',shelf:'books',read:'stats',dev:'device',help:'help'};
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v;}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
+async function jget(k){const r=await fetch('/ajie?k='+k,{cache:'no-store'});if(r.status!==200)return null;try{return await r.json();}catch(e){return null;}}
+async function jpost(k,b){try{const r=await fetch('/ajie?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});let body={};try{body=await r.json();}catch(e){}return {ok:r.ok,body};}catch(e){return {ok:false,body:{error:'连接中断'}};}}
+function recents(){try{return JSON.parse(ls.get('ajie-rec','[]')).filter(v=>LBL[v]);}catch(e){return [];}}
+function pushRecent(v){if(v==='home'||v==='help')return;const r=recents().filter(x=>x!==v);r.unshift(v);ls.set('ajie-rec',JSON.stringify(r.slice(0,5)));}
+/* ---- 导航 / Navigation ---- */
+function syncNav(name){
+  const g=G[name]||'send';last[g]=name;
+  document.querySelectorAll('#dock button').forEach(b=>b.classList.toggle('on',b.dataset.g===g));
+  const sub=$('sub'),items=SUB[g];sub.replaceChildren();sub.hidden=!items;
+  if(items)for(const [v,t] of items){const b=el('button',v===name?'on':'',t);b.type='button';b.onclick=()=>tab(v);sub.append(b);}
+  const on=sub.querySelector('.on');if(on&&on.scrollIntoView)on.scrollIntoView({inline:'center',block:'nearest'});
+}
+document.querySelectorAll('#dock button').forEach(b=>b.onclick=()=>{tab(last[b.dataset.g]||b.dataset.v);window.scrollTo(0,0);});
+window.onTab=function(name){syncNav(name);pushRecent(name);if(name==='home')loadDash();if(name==='upd')loadUpd();if(name==='saver')loadOv();if(name==='books')endManage();};
+window.goView=v=>{tab(v);window.scrollTo(0,0);};
+/* ---- 仪表盘与新手任务 / Dashboard and tasks ---- */
+function numCard(v,t){const d=el('div','num');d.append(el('b','',v),el('span','',t));return d;}
+async function loadDash(){
+  let d=null;try{d=await jget('dash');}catch(e){}
+  const box=$('dash');box.replaceChildren();
+  if(!d){box.append(el('p','dd','设备暂时没有返回概览，稍后再试。'));return;}
+  const g=el('div','dash');
+  g.append(numCard(d.bat>=0?d.bat+'%':'—','电量'),numCard(d.books+' 本','书籍'),numCard(policy?size(policy.free_bytes):'—','剩余空间'),numCard('v'+d.ver,'固件'));
+  box.append(g);
+  if(d.recent){const r=el('div','rec'),m=el('div','bm');m.append(el('div','bt',d.recent.title),el('div','bs','最近在读 · 已读 '+d.recent.pct+'%'));const p=el('progress');p.max=100;p.value=d.recent.pct;m.append(p);r.append(m);box.append(r);}
+  if(d.update&&d.update.avail){const b=el('div','banner');b.append(el('span','','发现新固件 v'+d.update.version));const x=el('button','mini','查看');x.type='button';x.onclick=()=>goView('upd');b.append(x);box.append(b);}
+  const rs=recents();if(rs.length){const c=el('div','chips');for(const v of rs){const b=el('button','',LBL[v]);b.type='button';b.onclick=()=>goView(v);c.append(b);}box.append(el('p','dd','最近用过'),c);}
+  renderTasks(d);
+}
+function renderTasks(d){
+  const card=$('taskCard'),t=d.tasks||{};
+  const list=[
+    ['传第一本书','拖进下面的虚线框，或点“选择图书”',!!t.book,()=>{$('drop').scrollIntoView({behavior:'smooth',block:'center'});}],
+    ['保存家里的 Wi-Fi','设备以后自动连接，不用再开热点',!!(policy&&(policy.wifi_configured||policy.mode==='sta')),()=>goView('net')],
+    ['设置城市和时区','天气、世界时钟、日出日落会用到',!!t.city,()=>goView('device')],
+    ['换个屏保','休眠时显示，可以用自己的图片',!!t.saver,()=>goView('saver')],
+    ['开启在线更新','有新版本时设备首页提醒',!!t.update,()=>goView('upd')]];
+  const done=list.filter(x=>x[2]).length;
+  card.hidden=done===list.length||ls.get('ajie-task-hide','0')==='1';
+  $('taskCount').textContent=done+' / '+list.length;
+  const ul=$('tasks');ul.replaceChildren();
+  for(const [t1,t2,ok,go] of list){const li=el('li','task'+(ok?' ok':'')),i=el('i','',ok?'✓':''),m=el('div','tt');m.append(el('div','',t1),el('small','',t2));li.append(i,m);if(!ok){const b=el('button','mini','去做');b.type='button';b.onclick=go;li.append(b);}ul.append(li);}
+}
+$('taskHide').onclick=()=>{ls.set('ajie-task-hide','1');$('taskCard').hidden=true;};
+/* ---- 引导 / Onboarding ---- */
+const OB=[['i-up','把书传进来','在「传书」页把 TXT / EPUB 拖进虚线框，或点“选择图书”，可以一次选很多本。传完去设备「图书」里就能看。'],
+['i-help','让手机找到设备','设备显示的地址要在同一个 Wi-Fi 下打开；没有 Wi-Fi 就连设备自己的热点。在「设备 → 网络」填一次家里的 Wi-Fi，以后自动连。'],
+['i-img','换字体、换屏保','字体放在「设备 → 字体」，屏保图片和透明叠图在「设备 → 屏保与叠图」。上传前图片会自动裁成适合屏幕的尺寸。'],
+['i-dev2','保持最新','「设备 → 更新」可以联网更新固件，先看更新说明再决定；也能手动上传固件包。右上角的放大镜可以搜任何功能。']];
+let obi=0;
+function obShow(){const s=$('obBody');s.replaceChildren();const [ic,t,p]=OB[obi],b=el('div','big2'),i=el('i','ic '+ic);b.append(i);s.append(b,el('h2','',t),el('p','',p));
+  const dots=el('div','dots');OB.forEach((_,k)=>dots.append(el('i',k===obi?'on':'')));s.append(dots);$('obNext').textContent=obi===OB.length-1?'开始使用':'下一步';}
+function obOpen(){obi=0;obShow();$('ob').hidden=false;}
+function obClose(){$('ob').hidden=true;ls.set('ajie-ob','1');}
+$('obNext').onclick=()=>{if(obi<OB.length-1){obi++;obShow();}else obClose();};$('obSkip').onclick=obClose;
+window.obOpen=obOpen;
+if(ls.get('ajie-ob','0')!=='1')setTimeout(obOpen,600);
+/* ---- 搜索 / Search ---- */
+const IDX=[['传书 · 上传图书','上传 传书 epub txt 书籍 文件夹 拖入','home'],['书架 · 搜索 重命名 删除','书架 书名 重命名 删除 批量 管理','books'],['阅读统计 · 热力图 海报','统计 时长 热力图 海报 csv','stats'],['书摘与划线导出','书摘 划线 批注 导出 markdown','notes'],['订阅 · 稍后读 · 微信读书笔记','订阅 rss 稍后读 微信读书 笔记','feeds'],['屏保图片','屏保 壁纸 图片 锁屏 休眠','saver'],['透明叠图屏保','透明 叠图 png 贴纸 overlay','saver'],['字体','字体 ttf 阅读字体 中文','fonts'],['待办 · 便签 · 日程提醒','待办 便签 提醒 日程 番茄钟','plan'],['习惯 · 记账 · 卡片盒','习惯 打卡 记账 卡片盒 背单词','life'],['时区与城市','时区 城市 天气 时间','device'],['主题与开机诗句','主题 图标 装饰 诗句 开机','device'],['倒数日','倒数日 纪念日 生日','device'],['家居 Home Assistant','家居 home assistant ha 传感器','device'],['书架分类','分类 文件夹 书架分类','device'],['用户与儿童模式','用户 儿童 多用户','device'],['Wi-Fi 与网络','wifi 无线 热点 网络 密码','net'],['存储空间','存储 空间 容量 tf 卡','net'],['在线更新与固件','更新 固件 升级 版本 回滚','upd'],['崩溃报告','崩溃 报告 日志 错误','upd'],['备份与恢复','备份 恢复 导出','tools'],['截屏','截屏 截图','tools'],['通知','通知 提醒','tools'],['帮助与引导','帮助 引导 新手 教程 怎么','help']];
+function srRender(){const q=$('srq').value.trim().toLowerCase(),box=$('srHits');box.replaceChildren();
+  const hits=IDX.filter(x=>!q||(x[0]+' '+x[1]).toLowerCase().includes(q)).slice(0,12);
+  if(!hits.length){box.append(el('p','dd','没有找到，换个词试试，比如“字体”“Wi-Fi”“备份”。'));return;}
+  for(const [t,,v] of hits){const b=el('button','',t);b.type='button';const s=el('small','','  → '+LBL[v]);b.append(s);b.onclick=()=>{$('sr').hidden=true;goView(v);};box.append(b);}}
+$('sbtn').onclick=()=>{$('sr').hidden=false;$('srq').value='';srRender();setTimeout(()=>$('srq').focus(),50);};
+$('srq').oninput=srRender;$('srClose').onclick=()=>{$('sr').hidden=true;};
+$('sr').onclick=e=>{if(e.target===$('sr'))$('sr').hidden=true;};
+/* ---- 书架批量管理 / Batch manage ---- */
+let manage=false;const picked=new Set();
+function endManage(){manage=false;picked.clear();$('mbar').hidden=true;$('manage').textContent='管理';}
+const oldRow=window.bookRow;
+window.bookRow=function(item){const row=oldRow(item);if(manage){const c=el('input','ck');c.type='checkbox';c.checked=picked.has(item.name);c.setAttribute('aria-label','选择 '+item.name);c.onchange=()=>{c.checked?picked.add(item.name):picked.delete(item.name);mcount();};row.prepend(c);}return row;};
+function mcount(){$('mcount').textContent='已选 '+picked.size+' 本';$('mdel').disabled=!picked.size;}
+$('manage').onclick=()=>{manage=!manage;picked.clear();$('mbar').hidden=!manage;$('manage').textContent=manage?'完成':'管理';mcount();reload();};
+$('mall').onclick=()=>{const all=document.querySelectorAll('#books .ck');const every=[...all].every(c=>c.checked);all.forEach(c=>{c.checked=!every;const n=c.closest('.book').querySelector('.bt').textContent;every?picked.delete(n):picked.add(n);});mcount();};
+$('mdel').onclick=async()=>{if(busy||!picked.size)return;const names=[...picked];if(!confirm('永久删除这 '+names.length+' 本书？\n\n'+names.slice(0,5).join('\n')+(names.length>5?'\n…':'')+'\n\n此操作不可撤销。'))return;
+  lock(true);let ok=0,bad=0;for(const n of names){try{const r=await request('/books?name='+enc(n),{method:'DELETE'});if(r.status===200)ok++;else bad++;}catch(e){bad++;}}
+  lock(false);picked.clear();toast('已删除 '+ok+' 本'+(bad?'，'+bad+' 本失败':''),!!bad);page=0;try{await info();}catch(e){}reload();mcount();};
+/* ---- 选择文件夹 / Folder upload ---- */
+if(!('webkitdirectory' in document.createElement('input')))$('sendDir').hidden=true;
+$('sendDir').onclick=()=>$('dirFiles').click();
+$('dirFiles').onchange=()=>{const fs=[...$('dirFiles').files].filter(f=>/\.(txt|epub|tsv)$/i.test(f.name));$('dirFiles').value='';if(!fs.length)return toast('文件夹里没有 TXT / EPUB 图书',true);queueFiles(fs,'book','results');};
+/* ---- 在线更新 / Online update ---- */
+let updTimer;
+async function loadUpd(){
+  clearTimeout(updTimer);const box=$('updBox');let u=null;try{u=await jget('upd');}catch(e){}
+  box.replaceChildren();if(!u){box.append(el('p','dd','此设备不支持在线更新，可以在下面手动上传固件包。'));return;}
+  const st=u.state;box.append(el('p','ct','当前版本 v'+u.current));
+  if(policy&&policy.mode==='ap')box.append(el('p','dd bad','设备现在是热点模式，没有外网，无法在线更新。请先在「网络」里连上家里 Wi-Fi。'));
+  const act=el('div','row2'),mk=(t,cls,fn)=>{const b=el('button','btn'+(cls?' '+cls:''),t);b.type='button';b.onclick=fn;act.append(b);return b;};
+  const cmd=async(c,extra)=>{const r=await jpost('upd_cmd',Object.assign({cmd:c},extra||{}));if(!r.ok)toast((r.body&&r.body.error)||'操作失败',true);else toast('已提交');updTimer=setTimeout(loadUpd,800);};
+  if(st===1){box.append(el('p','dd','正在检查更新…'));updTimer=setTimeout(loadUpd,1500);}
+  else if(st===3||st===4){
+    box.append(el('h3','','发现新版本 v'+u.version+(u.date?' · '+u.date:'')),el('div','notes',u.notes||'（没有更新说明）'));
+    if(u.bootloader_changed)box.append(el('p','dd bad','这一版更新了引导程序：在线更新只会更新程序和资源。想要唤醒提速，请用官网网页安装重刷一次（书库和设置不受影响）。'));
+    if(st===4)box.append(el('p','dd bad','当前版本太旧，不能在线升级，请用官网网页安装。'));
+    else{mk('立即更新','',()=>{if(confirm('开始更新到 v'+u.version+'？\n\n需要 2–5 分钟，请保持通电和 Wi-Fi。失败会保留旧固件，书和设置不受影响。'))cmd('install');});mk('跳过此版本','ghost',()=>cmd('skip'));}
+    mk('重新检查','ghost',()=>cmd('check'));
+  }else if(st===5){const p=el('progress');p.max=100;p.value=u.pct||0;box.append(el('p','dd','正在更新（第 '+(u.phase||1)+' 步）… '+(u.pct||0)+'%'),p);if(u.can_cancel)mk('取消下载','ghost',()=>cmd('cancel'));updTimer=setTimeout(loadUpd,1500);}
+  else if(st===6)box.append(el('p','dd ok','已写入，设备即将重启进入新版本。'));
+  else if(st===7){box.append(el('p','dd bad',u.msg||'更新失败，旧固件保持不变。'));mk('重新检查','ghost',()=>cmd('check'));}
+  else{box.append(el('p','dd ok',st===2?'已是最新版本':'还没检查过'+(u.skipped?'（已跳过一个版本）':'')));mk('检查更新','',()=>cmd('check'));}
+  if(act.children.length)box.append(act);
+  const f=el('div','');f.append(el('label','', '更新清单地址（留空 = 不检查）'));const ti=el('input','field');ti.value=u.url||'';ti.placeholder='https://…/update.json';ti.maxLength=200;f.append(ti);
+  const sv=el('button','btn ghost wide','保存地址');sv.type='button';sv.onclick=()=>cmd('url',{url:ti.value.trim()});f.append(sv);box.append(f);
+}
+/* ---- 透明叠图 / Overlay images ---- */
+async function loadOv(){
+  if(!policy||!policy.screensaver_enabled)return;const g=$('ovGrid');
+  try{const r=await fetch('/screensaver?dir=overlay',{cache:'no-store'});const d=await r.json();g.replaceChildren();
+    $('ovState').textContent=(d.total||0)+' 张';
+    for(const it of d.items||[]){const t=el('div','tile ov'),im=el('img');im.loading='lazy';im.alt=it.name;im.src='/screensaver?dir=overlay&name='+enc(it.name);t.append(im);
+      const x=el('button','ib i-del');x.type='button';x.title='删除';x.onclick=async()=>{if(!confirm('删除 '+it.name+'？'))return;await fetch('/screensaver?dir=overlay&name='+enc(it.name),{method:'DELETE'});loadOv();};t.append(x);g.append(t);}
+    if(!(d.items||[]).length)g.append(el('p','dd','还没有透明图片。'));
+  }catch(e){$('ovState').textContent='读取失败';}
+}
+$('ovPick').onclick=()=>$('ovFiles').click();
+$('ovFiles').onchange=async()=>{const fs=[...$('ovFiles').files];$('ovFiles').value='';let ok=0;
+  for(const f of fs){if(!/\.(png|jpe?g)$/i.test(f.name)){toast(f.name+'：仅支持 PNG / JPG',true);continue;}if(f.size>2097152){toast(f.name+'：超过 2 MB',true);continue;}
+    $('ovState').textContent='上传 '+f.name+'…';try{const r=await fetch('/screensaver?dir=overlay&name='+enc(f.name)+'&overwrite=1',{method:'PUT',body:f});if(r.ok)ok++;else{let m='上传失败';try{m=(await r.json()).error||m;}catch(e){}toast(f.name+'：'+m,true);}}catch(e){toast(f.name+'：连接中断',true);}}
+  if(ok)toast('已添加 '+ok+' 张');loadOv();};
+window.syncNav=syncNav;
+syncNav(current);window.onTab(current);
+})();
 </script>
 </html>

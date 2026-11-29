@@ -22,6 +22,9 @@
 #define NAME_MAX_BYTES 1024U
 #define DIRECTORY_MAX (8U * 1024U * 1024U)
 #define DIRECTORY_WINDOW 65536U
+#ifndef TINFL_FLAG_HAS_MORE_INPUT
+#define TINFL_FLAG_HAS_MORE_INPUT 2
+#endif
 
 typedef struct {
     uint32_t name_pos, hash;
@@ -73,11 +76,18 @@ static bool extras_valid(zip_reader_t* z, uint32_t pos, uint16_t len) {
     return true;
 }
 
+// AJie：半字节查表（64 字节常量在 flash），比逐位快约四倍，插图和章节校验不再拖慢。
+// AJie: nibble table (64 constant bytes in flash), about four times faster than bitwise, so CRC no longer slows images.
 static uint32_t zip_crc32(const uint8_t* data, size_t len) {
+    static const uint32_t k[16] = {
+        0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+        0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
+    };
     uint32_t crc = UINT32_MAX;
     while (len--) {
         crc ^= *data++;
-        for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & (0U - (crc & 1U)));
+        crc = (crc >> 4) ^ k[crc & 15];
+        crc = (crc >> 4) ^ k[crc & 15];
     }
     return ~crc;
 }
@@ -94,7 +104,8 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
     if (!out) return ESP_ERR_INVALID_ARG;
     *out = NULL;
     if (!path || !*path) return ESP_ERR_INVALID_ARG;
-    zip_reader_t* z = calloc(1, sizeof(*z));
+    // 结构体带 1 KB 路径暂存，放 PSRAM，不占内部 RAM。/ The struct carries a 1 KB name scratch; keep it in PSRAM.
+    zip_reader_t* z = heap_caps_calloc(1, sizeof(*z), PSRAM);
     if (!z) return ESP_ERR_NO_MEM;
     esp_err_t err = ESP_ERR_INVALID_SIZE;
     uint8_t* tail = NULL;
@@ -110,6 +121,8 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
     uint32_t tail_pos = z->size - tail_len;
     if (!read_at(z, tail_pos, tail, tail_len)) goto fail;
     size_t end = tail_len - 22;
+    // AJie：找不到结尾目录说明文件不完整（下载中断等），单独报错。/ AJie: no end directory means a truncated file; report it separately.
+    err = ESP_ERR_INVALID_RESPONSE;
     for (;;) {
         if (u32(tail + end) == UINT32_C(0x06054b50) && end + 22U + u16(tail + end + 20) == tail_len) break;
         if (!end) goto fail;
@@ -195,6 +208,46 @@ fail:
     return err;
 }
 
+void zip_dir_export(const zip_reader_t* z, uint32_t* file_size, uint32_t* directory, uint16_t* count,
+                    const void** entries, size_t* entries_bytes) {
+    *file_size = z ? z->size : 0;
+    *directory = z ? z->directory : 0;
+    *count = z ? z->count : 0;
+    *entries = z ? z->entries : NULL;
+    *entries_bytes = z ? (size_t)z->count * sizeof(zip_entry_t) : 0;
+}
+
+esp_err_t zip_open_cached(const char* path, uint32_t file_size, uint32_t directory, uint16_t count,
+                          const void* entries, size_t entries_bytes, zip_reader_t** out) {
+    if (!out) return ESP_ERR_INVALID_ARG;
+    *out = NULL;
+    if (!path || !*path || entries_bytes != (size_t)count * sizeof(zip_entry_t) || directory >= file_size)
+        return ESP_ERR_INVALID_ARG;
+    zip_reader_t* z = heap_caps_calloc(1, sizeof(*z), PSRAM);
+    if (!z) return ESP_ERR_NO_MEM;
+    z->file = fopen(path, "rb");
+    if (!z->file) { zip_close(z); return ESP_ERR_NOT_FOUND; }
+    long size = -1;
+    if (!fseek(z->file, 0, SEEK_END)) size = ftell(z->file);
+    if (size != (long)file_size) { zip_close(z); return ESP_ERR_INVALID_SIZE; }
+    z->size = file_size;
+    z->directory = directory;
+    z->count = count;
+    if (count) {
+        z->entries = heap_caps_malloc(entries_bytes, PSRAM);
+        if (!z->entries) { zip_close(z); return ESP_ERR_NO_MEM; }
+        memcpy(z->entries, entries, entries_bytes);
+        // 缓存损坏的兜底：条目必须仍在目录之前。/ Guard against a corrupt cache: entries must still precede the directory.
+        for (unsigned i = 0; i < count; ++i) {
+            const zip_entry_t* e = &z->entries[i];
+            if (e->offset >= directory || e->name_pos >= file_size || (e->method != 0 && e->method != 8) ||
+                e->unpacked > ZIP_OUTPUT_MAX || e->packed > ZIP_INPUT_MAX) { zip_close(z); return ESP_ERR_INVALID_CRC; }
+        }
+    }
+    *out = z;
+    return ESP_OK;
+}
+
 int zip_find(const zip_reader_t* z, const char* name) {
     if (!z || !name) return -1;
     uint32_t hash = name_hash(name, strlen(name));
@@ -260,4 +313,44 @@ esp_err_t zip_extract(zip_reader_t* z, int index, void* dst, size_t cap) {
         if (!ok) return ESP_ERR_INVALID_SIZE;
     }
     return zip_crc32(output, entry->unpacked) == entry->crc ? ESP_OK : ESP_ERR_INVALID_CRC;
+}
+
+// 局部头校验后解出前 cap 字节；存储条目直接读，压缩条目只读够用的输入。
+// Validate the local header, then produce the first cap bytes; stored entries read directly, deflated ones read only enough input.
+esp_err_t zip_extract_prefix(zip_reader_t* z, int index, void* dst, size_t cap, size_t* got) {
+    if (got) *got = 0;
+    if (!z || index < 0 || index >= z->count || !dst || !cap || !got) return ESP_ERR_INVALID_ARG;
+    const zip_entry_t* entry = &z->entries[index];
+    uint8_t h[30];
+    if (!read_at(z, entry->offset, h, sizeof(h)) || u32(h) != UINT32_C(0x04034b50) || u16(h + 8) != entry->method)
+        return ESP_ERR_INVALID_SIZE;
+    uint32_t prefix = 30U + u16(h + 26) + u16(h + 28);
+    if (prefix > z->directory - entry->offset || entry->packed > z->directory - entry->offset - prefix)
+        return ESP_ERR_INVALID_SIZE;
+    uint32_t data_pos = entry->offset + prefix;
+    size_t want = cap < entry->unpacked ? cap : entry->unpacked;
+    if (!want) return ESP_OK;
+    if (entry->method == 0) {
+        if (!read_at(z, data_pos, dst, want)) return ESP_FAIL;
+        *got = want;
+        return ESP_OK;
+    }
+    // 图片本身已压缩，deflate 后体积相近；多读 4 KB 余量。/ Images are already compressed; read 4 KB of slack.
+    size_t in_n = entry->packed < want + 4096U ? entry->packed : want + 4096U;
+    uint8_t* input = heap_caps_malloc(in_n ? in_n : 1, PSRAM);
+    tinfl_decompressor* state = heap_caps_malloc(sizeof(*state), PSRAM);
+    esp_err_t err = ESP_OK;
+    if (!input || !state) err = ESP_ERR_NO_MEM;
+    else if (!read_at(z, data_pos, input, in_n)) err = ESP_FAIL;
+    else {
+        tinfl_init(state);
+        size_t in_size = in_n, out_size = want;
+        int flags = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | (in_n < entry->packed ? TINFL_FLAG_HAS_MORE_INPUT : 0);
+        tinfl_status status = tinfl_decompress(state, input, &in_size, dst, dst, &out_size, flags);
+        // 截断输入时后面的数据可能报错，已解出的开头仍然可信。/ Truncated input may error later; the produced prefix is still valid.
+        if (status < 0 && !out_size) err = ESP_ERR_INVALID_SIZE;
+        else *got = out_size;
+    }
+    free(input); free(state);
+    return err;
 }

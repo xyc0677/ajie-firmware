@@ -49,6 +49,8 @@ typedef enum {
     /// 回调自己已经刷完屏了（自检、刷新测试这类要分步显示进度的页）。
     /// / Page already presented (self-test, refresh bench, …).
     APP_REDRAW_DONE,
+    /// AJie：不管刷新方式设置，一律整屏 GC16 清残影。/ AJie: always a full-screen GC16 cleanup, whatever the refresh setting.
+    APP_REDRAW_CLEAN,
 } app_redraw_t;
 
 typedef struct app_desc_s app_desc_t;
@@ -84,6 +86,10 @@ typedef struct {
     /// 返回最近切页来源；菜单来源直接恢复菜单，无历史打开当前所属菜单；优先于其它请求。
     /// Return to the latest page origin and its menu; no history opens the current menu leaf. Overrides other requests.
     bool request_return;
+    /// 与 request_return 同用：回到来源页时整屏 GC16。/ With request_return: present the origin page with a full GC16.
+    bool request_full;
+    /// 本轮末锁屏（走电源键同一路径）。/ Lock at tick end (same path as the power key).
+    bool request_lock;
 } app_ctx_t;
 
 struct app_desc_s {
@@ -131,6 +137,20 @@ struct app_desc_s {
     app_redraw_t (*on_tick)(app_ctx_t* ctx);
     /// APP_REDRAW_AREA 要刷的区域。/ Area for APP_REDRAW_AREA.
     EpdRect (*area_hint)(app_ctx_t* ctx);
+    /// AJie：学习/工具页设为 true 并提供 on_key：先让页面处理实体键；页面返回 APP_REDRAW_NONE 且没有发请求（request_*）
+    /// 就按全局键位走（左=面板，中=首页，右=返回）。页面吃掉中键时，长按中键回首页。
+    /// / AJie: set on study/tool pages with an on_key: the page sees the hardware keys first; if it returns APP_REDRAW_NONE
+    /// without raising a request_*, the global keys apply (left = panel, middle = home, right = back). When the page takes
+    /// the middle key, holding it goes home.
+    bool nav_keys;
+    /// AJie：游戏/棋类页设为 true（同时 owns_keys）：左右键 = 选择键（上一个/下一个），中键 = 确认，长按中键回首页。
+    /// / AJie: set on game pages (with owns_keys): left/right keys = select previous/next, middle = confirm, hold middle = home.
+    bool game_keys;
+    /// AJie：可选。返回 true 时，电源键单击/双击交给本页（on_power_click），不再锁屏；长按仍是电源菜单。
+    /// / AJie optional: while true, power-key single/double clicks go to the page (on_power_click) instead of locking; hold stays the power menu.
+    bool (*wants_power_clicks)(void);
+    /// dir：单击 +1（下一页），双击 -1（上一页）。/ dir: +1 for one click (next), -1 for two (previous).
+    app_redraw_t (*on_power_click)(app_ctx_t* ctx, int dir);
     /// 同一份实现挂多个 app 时用来区分（加速度计的读数页与诊断页共享绘制代码）。
     /// / Distinguishes views that share one implementation (IMU live vs lab).
     void* user;
@@ -143,7 +163,7 @@ struct app_desc_s {
 // Idle this long, then the same lock path; the sleep setting still picks the mode.
 #define APP_AUTO_SLEEP_MS (2 * 60 * 1000)
 #define APP_LOCK_POLL_MS 200
-#define APP_LOCK_IGNORE_BOOT_MS 2000
+#define APP_LOCK_IGNORE_BOOT_MS 900
 #define APP_LOCK_IGNORE_SELFTEST_MS 2000
 
 /// 按 redraw 把 framebuffer 推上屏，顺带做 pclk 欠载兜底。APP_REDRAW_DONE 直接返回。

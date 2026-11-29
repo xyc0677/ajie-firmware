@@ -47,6 +47,8 @@ static int test_rename(const char *from, const char *to) {
 #undef stat
 #include <assert.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
 
 static int remaining, fail_recv, fail_after, receive_calls;
 static int receive(void *ctx, char *buf, size_t n) {
@@ -118,8 +120,99 @@ static void test_font_uploads(void) {
     unlink(path); rmdir(root);
 }
 
+// 改名、排序列表与屏保图片名/文件头。/ Rename, sorted listing and screensaver image names and magic.
+// 固件头：魔数、芯片、应用描述和项目名逐项拒绝；版本从描述读出。/ Firmware head: reject magic, chip, app-desc and project mismatches; read the version.
+static void make_image(unsigned char head[FW_HEAD_BYTES], unsigned chip, const char *project, const char *version) {
+    memset(head, 0, FW_HEAD_BYTES);
+    head[0] = 0xE9; head[1] = 5; head[12] = (unsigned char)(chip & 0xff); head[13] = (unsigned char)(chip >> 8);
+    unsigned char *desc = head + FW_DESC_OFFSET;
+    desc[0] = 0x32; desc[1] = 0x54; desc[2] = 0xCD; desc[3] = 0xAB;
+    memcpy(desc + 16, version, strlen(version)); memcpy(desc + 48, project, strlen(project));
+}
+
+static void test_firmware_header(void) {
+    unsigned char head[FW_HEAD_BYTES];
+    firmware_info_t fw;
+    make_image(head, 9, "AJie", "0.3.0");
+    assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_OK);
+    assert(!strcmp(fw.version, "0.3.0") && !strcmp(fw.project, "AJie"));
+    assert(firmware_check(head, sizeof(head), 0, 0x400000, "AJie", 9, &fw) == FW_EMPTY);
+    assert(firmware_check(head, sizeof(head), 0x400001, 0x400000, "AJie", 9, &fw) == FW_TOO_LARGE);
+    assert(firmware_http_status(FW_TOO_LARGE) == 413);
+    assert(firmware_check(head, sizeof(head), 0x400000, 0x400000, "AJie", 9, &fw) == FW_OK);
+    assert(firmware_check(head, 100, 1500000, 0x400000, "AJie", 9, &fw) == FW_SHORT);
+    assert(firmware_check(head, sizeof(head), 200, 0x400000, "AJie", 9, &fw) == FW_SHORT);
+    assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 5, &fw) == FW_WRONG_CHIP);
+    assert(firmware_http_status(FW_WRONG_CHIP) == 422);
+    head[0] = 0xE8; assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_NOT_APP);
+    assert(firmware_http_status(FW_NOT_APP) == 400);
+    head[0] = 0xE9; head[1] = 0; assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_NOT_APP);
+    head[1] = 17; assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_NOT_APP);
+    head[1] = 5; head[FW_DESC_OFFSET] = 0; assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_NO_DESC);
+    make_image(head, 9, "ReadPico", "1.0.0");
+    assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_WRONG_PROJECT && !strcmp(fw.project, "ReadPico"));
+    assert(strstr(firmware_error_text(FW_WRONG_PROJECT), "AJie"));
+    make_image(head, 9, "AJiex", "1"); assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_WRONG_PROJECT);
+    // 32 字节不带结尾零的字段也要安全截断，控制字符替换。/ Unterminated 32-byte fields truncate safely; control bytes are replaced.
+    make_image(head, 9, "AJie", "0123456789abcdef0123456789abcdef"); head[FW_DESC_OFFSET + 16] = 7;
+    assert(firmware_check(head, sizeof(head), 1500000, 0x400000, "AJie", 9, &fw) == FW_OK && strlen(fw.version) == 32 && fw.version[0] == '?');
+}
+
+static void test_countdown_fields(void) {
+    assert(countdown_date_ok("2027-01-29") && countdown_date_ok("2028-02-29") && countdown_date_ok("2000-02-29"));
+    assert(!countdown_date_ok("2027-02-29") && !countdown_date_ok("1900-02-29") && !countdown_date_ok("2027-13-01"));
+    assert(!countdown_date_ok("2027-04-31") && !countdown_date_ok("2027-1-29") && !countdown_date_ok("2027/01/29"));
+    assert(!countdown_date_ok("2027-01-00") && !countdown_date_ok("") && !countdown_date_ok(NULL) && !countdown_date_ok("1899-12-31"));
+    assert(countdown_name_ok("春节") && countdown_name_ok("123456789012345678901234"));
+    assert(!countdown_name_ok("1234567890123456789012345") && !countdown_name_ok("") && !countdown_name_ok("a\nb"));
+    assert(countdown_name_ok("\xe7\x94\x9f\xe6\x97\xa5") && !countdown_name_ok("\xe7\x94") && !countdown_name_ok("\xc0\xaf"));
+    assert(countdown_name_ok("八个汉字八个汉字") && !countdown_name_ok("九个汉字九个汉字九"));
+}
+
+static void test_rename_sort_images(void) {
+    char name[121], root[] = "/tmp/transfer-rename-XXXXXX", a[448], b[448], c[448], backup[480];
+    assert(decode_image_name("cover.JPG", name) && decode_image_name("%E5%9B%BE.png", name) && decode_image_name("x.jpeg", name));
+    assert(!decode_image_name("x.gif", name) && !decode_image_name("..%2Fx.jpg", name) && !decode_image_name("x.txt", name));
+    assert(!decode_name("x.jpg", name) && temporary_basename("x.jpg.part", ".part", name));
+    assert(mkdtemp(root));
+    snprintf(a, sizeof(a), "%s/Alpha.txt", root); snprintf(b, sizeof(b), "%s/beta.txt", root); snprintf(c, sizeof(c), "%s/Gamma.txt", root);
+    write_fixture(a, "aaaa"); write_fixture(b, "bb");
+    struct timespec times[2] = {{.tv_sec = 1700000000}, {.tv_sec = 1700000000}};
+    assert(!utimensat(AT_FDCWD, a, times, 0));
+    times[0].tv_sec = times[1].tv_sec = 1800000000; assert(!utimensat(AT_FDCWD, b, times, 0));
+    transfer_book_page_t listing;
+    assert(list_books_sorted(root, "", 0, BOOK_SORT_NAME, &listing) == 0 && listing.total == 2 && !strcmp(listing.items[0].name, "Alpha.txt") && listing.bytes == 6);
+    assert(list_books(root, "", 0, &listing) == 0 && listing.bytes == 6);
+    assert(list_books_sorted(root, "", 0, BOOK_SORT_TIME, &listing) == 0 && !strcmp(listing.items[0].name, "beta.txt") && listing.items[0].mtime == 1800000000);
+    assert(list_books_sorted(root, "", 1, BOOK_SORT_NAME, &listing) == 0 && listing.total == 2 && listing.count == 0);
+    assert(list_books_sorted(root, "alp", 0, BOOK_SORT_TIME, &listing) == 0 && listing.total == 1 && listing.bytes == 4);
+    cleanup_calls = 0; cleanup_failure = 0;
+    file_result_t op = rename_managed(a, b, change_callback);
+    assert(op.status == 409 && !op.changed && cleanup_calls == 0 && access(a, F_OK) == 0);
+    op = rename_managed(a, a, change_callback); assert(op.status == 409);
+    snprintf(backup, sizeof(backup), "%s.rename-backup", a); write_fixture(backup, "old");
+    op = rename_managed(a, c, change_callback);
+    assert(op.status == 200 && op.changed && cleanup_calls == 2 && !strcmp(cleaned_path, c));
+    assert(access(a, F_OK) != 0 && access(c, F_OK) == 0 && access(backup, F_OK) != 0);
+    op = rename_managed(a, c, change_callback); assert(op.status == 404 && !op.changed);
+    cleanup_failure = 1;
+    op = rename_managed(c, a, change_callback);
+    assert(op.status == 500 && op.changed && op.progress_cleanup_failed && access(a, F_OK) == 0);
+    cleanup_failure = 0; cleanup_calls = 0;
+    char img[448], part[456];
+    snprintf(img, sizeof(img), "%s/pic.jpg", root); snprintf(part, sizeof(part), "%s.part", img);
+    remaining = 16;
+    assert(receive_file(img, part, 16, name, sizeof(name), receive, NULL, NULL) == 422 && access(img, F_OK) != 0 && access(part, F_OK) != 0);
+    write_fixture(part, "\xff\xd8\xff\xe0 jpeg"); assert(valid_image(part)); unlink(part);
+    write_fixture(part, "\x89PNG\r\n\x1a\n...."); assert(valid_image(part)); unlink(part);
+    unlink(a); unlink(b); rmdir(root);
+}
+
 int main(void) {
     test_font_uploads();
+    test_rename_sort_images();
+    test_firmware_header();
+    test_countdown_fields();
     char alias_root[] = "/tmp/transfer-alias-XXXXXX", canonical[448], requested[448];
     assert(mkdtemp(alias_root));
     snprintf(canonical, sizeof(canonical), "%s/Book.txt", alias_root);

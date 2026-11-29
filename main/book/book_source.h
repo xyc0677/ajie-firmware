@@ -31,6 +31,14 @@ esp_err_t book_chapter_load_blocks(size_t i, html_text_t *out);
 /// 按需解码指定章节的单幅本地图片；失败清空输出，成功像素由调用方 free，TXT 不支持。
 /// Decode one local chapter image on demand; clear outputs on failure, caller frees successful pixels; unsupported for TXT.
 esp_err_t book_chapter_load_image(size_t i, const char *reference, uint8_t **pixels, uint16_t *width, uint16_t *height);
+/// AJie：按目标框解码插图（不超过 max_w×max_h），正文插图用；TXT 不支持。/ AJie: decode fitted to a target box; for inline images.
+esp_err_t book_chapter_load_image_fit(size_t i, const char *reference, unsigned max_w, unsigned max_h,
+                                      uint8_t **pixels, uint16_t *width, uint16_t *height);
+/// AJie：排版排到插图时读图头取原图宽高（只 EPUB），置 block->image_probed。/ AJie: probe an illustration's source size when
+/// layout reaches it (EPUB only), setting block->image_probed.
+esp_err_t book_probe_image(blk_t *block);
+/// AJie：复制书名（EPUB 的 OPF 书名），没有返回 ESP_ERR_NOT_FOUND。/ AJie: copy the book title (EPUB OPF title); ESP_ERR_NOT_FOUND when absent.
+esp_err_t book_title(char *buf, size_t cap);
 /// TXT 为源文件字节；EPUB 为 spine 原始 HTML 未压缩累计字节，不是 ZIP 文件大小。
 /// TXT uses source-file bytes; EPUB uses cumulative uncompressed spine HTML bytes, not ZIP file size.
 uint32_t book_total_bytes(void);

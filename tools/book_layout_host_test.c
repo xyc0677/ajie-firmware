@@ -21,6 +21,12 @@ void epd_draw_pixel(int x, int y, uint8_t color, uint8_t* fb) {
     assert(x >= 0 && y >= 0);
     ++image_pixels;
 }
+// 旋转与矩形填充：只给排版引擎链接用，测试不检查画面。/ Rotation and rect fill: only for linking the layout engine, the test does not inspect pixels.
+static enum EpdRotation s_rot;
+enum EpdRotation epd_get_rotation(void) { return s_rot; }
+void epd_set_rotation(enum EpdRotation r) { s_rot = r; }
+int epd_rotated_display_width(void) { return 684; }
+void epd_fill_rect(EpdRect rect, uint8_t color, uint8_t* fb) { (void)rect; (void)color; (void)fb; }
 int ttf_text_width_px(int px, const char* text) {
     int n = 0, width = 0;
     for (; *text; text++) if (((unsigned char)*text & 0xc0) != 0x80) {
@@ -59,7 +65,8 @@ int main(void) {
     const char mixed[] = "Wi甲iiW";
     assert(book_layout_build(mixed, strlen(mixed), r, 10));
     assert(book_layout_page_count() == 2);
-    assert(book_layout_page_start_offset(1) == 7);
+    // 英文整词不拆：“iiW”放不下时整个移到下一页，所以第 2 页从偏移 5 开始（以前是 7）。/ English words are not split: "iiW" moves whole to the next page, so page 2 starts at offset 5 (it was 7).
+    assert(book_layout_page_start_offset(1) == 5);
     drawn[0] = 0;
     book_layout_draw_page(&fb, 0, r, 10);
     book_layout_draw_page(&fb, 1, r, 10);

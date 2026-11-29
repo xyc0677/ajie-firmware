@@ -4,11 +4,13 @@
  *
  * NVS 读写。打开失败就用关机默认值，不擦除整个分区。
  *
- * NVS load/store. A failed open keeps the power-off default; the
+ * NVS load/store. A failed open keeps the deep-sleep default; the
  * partition is not erased.
  */
 
 #include "settings.h"
+
+#include "ajie_nvs_rescue.h"
 
 #include <string.h>
 
@@ -18,8 +20,13 @@
 
 #define TAG "settings"
 #define NVS_NS "read_pico"
-#define NVS_KEY_SLEEP "sleep"
+// AJie：换新键并默认深睡（短按即醒）；旧键里的“关机”要长按 1 秒才能开机，不再沿用。
+// AJie: a new key defaulting to deep (soft) sleep, which wakes on a short press; the old key's
+// power-off (1 s hold to start) is not carried over.
+#define NVS_KEY_SLEEP "sleep2"
 #define NVS_KEY_FONT "font"
+// 系统（界面）字体，老用户没有这个键 = 内置。/ System (UI) font; absent on upgraded devices = built-in.
+#define NVS_KEY_UI_FONT "ui_font"
 #define NVS_KEY_WAKE "lwake"
 #define NVS_KEY_BOOT "lboot"
 #define NVS_KEY_PICKUP "pickup"
@@ -27,8 +34,9 @@
 #define NVS_KEY_BOOK_SHAKE "bk_shake"
 #define FONT_PATH_MAX 160
 
-static app_sleep_mode_t s_sleep = APP_SLEEP_OFF;
+static app_sleep_mode_t s_sleep = APP_SLEEP_DEEP;
 static char s_font[FONT_PATH_MAX];
+static char s_ui_font[FONT_PATH_MAX];
 static uint8_t s_last_wake;
 static uint8_t s_last_boot;
 static bool s_pickup_wake;
@@ -42,23 +50,30 @@ static uint8_t valid_book_px(uint8_t px) {
 void app_settings_init(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        err = nvs_flash_init();
+        // AJie：不再直接整片擦除。先把分区原样读出、解析出有效条目，擦除后按优先级写回（Wi-Fi、微信读书、
+        // 同步账号、设置、进度在前），原始镜像稍后转存 TF 卡。见 ajie_nvs_rescue.c。
+        // AJie: no blind full erase. Read the raw partition, parse its valid entries, erase, then write them back by
+        // priority (Wi-Fi, WeRead, sync accounts, settings, progress first); the raw image goes to the TF card later.
+        err = ajie_nvs_rescue_reinit(err);
     }
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "nvs init %s, use power off", esp_err_to_name(err));
+        ESP_LOGW(TAG, "nvs init %s, use deep sleep", esp_err_to_name(err));
         return;
     }
 
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return;
-    uint8_t raw = APP_SLEEP_OFF;
+    uint8_t raw = APP_SLEEP_DEEP;
     if (nvs_get_u8(h, NVS_KEY_SLEEP, &raw) == ESP_OK && raw <= APP_SLEEP_OFF) {
         s_sleep = (app_sleep_mode_t)raw;
     }
     size_t font_len = sizeof(s_font);
     if (nvs_get_str(h, NVS_KEY_FONT, s_font, &font_len) != ESP_OK) {
         s_font[0] = '\0';
+    }
+    size_t ui_font_len = sizeof(s_ui_font);
+    if (nvs_get_str(h, NVS_KEY_UI_FONT, s_ui_font, &ui_font_len) != ESP_OK) {
+        s_ui_font[0] = '\0';
     }
     uint8_t wake = 0;
     if (nvs_get_u8(h, NVS_KEY_WAKE, &wake) == ESP_OK) s_last_wake = wake;
@@ -71,9 +86,10 @@ void app_settings_init(void) {
     if (nvs_get_u8(h, NVS_KEY_BOOK_SHAKE, &book_shake) == ESP_OK) s_book_shake = book_shake != 0;
     nvs_close(h);
     ESP_LOGI(
-        TAG, "sleep mode %s, font %s",
+        TAG, "sleep mode %s, font %s, ui font %s",
         app_sleep_mode_name(s_sleep),
-        s_font[0] != '\0' ? s_font : "(builtin)"
+        s_font[0] != '\0' ? s_font : "(builtin)",
+        s_ui_font[0] != '\0' ? s_ui_font : "(builtin)"
     );
 }
 
@@ -100,8 +116,16 @@ void app_settings_set_sleep_mode(app_sleep_mode_t mode) {
     nvs_close(h);
 }
 
+// AJie 安全模式：本次开机两个字体槽都用内置字体（只改内存，不改存的设置）。
+// AJie safe mode: both font slots use the built-in font this boot (memory only; the saved setting is kept).
+static bool s_force_builtin;
+
+void app_settings_force_builtin_fonts(void) {
+    s_force_builtin = true;
+}
+
 const char* app_settings_font_path(void) {
-    return s_font;
+    return s_force_builtin ? "" : s_font;
 }
 
 static void nvs_put_u8(const char* key, uint8_t value) {
@@ -148,6 +172,21 @@ void app_settings_set_font_path(const char* path) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_str(h, NVS_KEY_FONT, s_font);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+const char* app_settings_ui_font_path(void) {
+    return s_force_builtin ? "" : s_ui_font;
+}
+
+void app_settings_set_ui_font_path(const char* path) {
+    if (path == NULL) path = "";
+    if (strcmp(s_ui_font, path) == 0) return;
+    strlcpy(s_ui_font, path, sizeof(s_ui_font));
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, NVS_KEY_UI_FONT, s_ui_font);
     nvs_commit(h);
     nvs_close(h);
 }
