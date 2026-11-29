@@ -8,6 +8,7 @@
  * in the header.
  */
 
+#include "ajie_i18n.h"
 #include "ui_kit.h"
 
 #include "ajie_ui.h"
@@ -54,6 +55,7 @@ void ui_text(
     uint8_t* framebuffer, int x, int y_top, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    text = aj_tr(text);
     ttf_draw_text_px(
         framebuffer, x, y_top + ttf_ascender_px(px), px, text, align,
         inverted ? UI_INK_WHITE : UI_INK_BLACK,
@@ -65,6 +67,7 @@ void ui_text_bw(
     uint8_t* framebuffer, int x, int y_top, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    text = aj_tr(text);
     ttf_draw_text_px_bw(
         framebuffer, x, y_top + ttf_ascender_px(px), px, text, align,
         inverted ? UI_INK_WHITE : UI_INK_BLACK,
@@ -78,6 +81,7 @@ void ui_text_vc(
 ) {
     int above = 0;
     int below = 0;
+    text = aj_tr(text);
     ttf_measure_line_px(px, text, &above, &below);
     ttf_draw_text_px(
         framebuffer, x, center_y + (above - below) / 2, px, text, align,

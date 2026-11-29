@@ -14,7 +14,7 @@
 #include "e0470_epaper_waveform.h"
 #include "read_pico_board.h"
 
-#define FB_BYTES 128
+#define FB_BYTES 2048
 const EpdWaveform E0470_WAVEFORM = {0}, E0470_FOLLOW_WAVEFORM = {1};
 static uint8_t target[FB_BYTES], presented[FB_BYTES];
 static int clocks, powerons, clears, draws, full_draws, safe_clock, prefill;
@@ -30,8 +30,13 @@ int64_t esp_timer_get_time(void) { return 1000000; }
 // AJie：温度与尺寸边界（无 SY7636A 状态 → 25 °C）。/ AJie: temperature and size boundaries (no SY7636A status -> 25 C).
 sy7636a_handle_t read_pico_sy7636a(void) { return NULL; }
 const sy7636a_status_t* sy7636a_last(sy7636a_handle_t h) { (void)h; return NULL; }
-int epd_width(void) { return 16; }
-int epd_height(void) { return 16; }
+static int s_w = 16, s_h = 16;  // 智能刷新测试里改成更大的屏 / the smart-present test uses a bigger panel
+static enum EpdRotation s_rot = EPD_ROT_LANDSCAPE;
+int epd_width(void) { return s_w; }
+int epd_height(void) { return s_h; }
+enum EpdRotation epd_get_rotation(void) { return s_rot; }
+static EpdRect last_area;
+static bool last_was_area;
 
 // 与 highlevel.c:307 相同：该 API 清前缓冲，而不是参考后缓冲。
 // Match highlevel.c:307: this API clears the front buffer, not the reference back buffer.
@@ -53,19 +58,23 @@ static enum EpdDrawError draw(EpdiyHighlevelState* hl, enum EpdDrawMode mode, in
     return EPD_DRAW_SUCCESS;
 }
 enum EpdDrawError epd_hl_update_screen(EpdiyHighlevelState* hl, enum EpdDrawMode mode, int temperature) {
+    last_was_area = false;
     return draw(hl, mode, temperature, false);
 }
 enum EpdDrawError epd_hl_update_screen_full(EpdiyHighlevelState* hl, enum EpdDrawMode mode, int temperature) {
+    last_was_area = false;
     return draw(hl, mode, temperature, true);
 }
 // 与 highlevel.c:142 相同：白后缓冲后，强制整屏推目标前缓冲。
 // Match highlevel.c:142: whiten the back buffer, then force a full update from the target front buffer.
 enum EpdDrawError epd_hl_update_area(EpdiyHighlevelState* hl, enum EpdDrawMode mode, int temperature, EpdRect a) {
-    (void)a;
+    last_area = a;
+    last_was_area = true;
     return draw(hl, mode, temperature, false);
 }
 enum EpdDrawError epd_hl_update_area_full(EpdiyHighlevelState* hl, enum EpdDrawMode mode, int temperature, EpdRect a) {
-    (void)a;
+    last_area = a;
+    last_was_area = true;
     return draw(hl, mode, temperature, true);
 }
 enum EpdDrawError epd_hl_update_screen_from_white(EpdiyHighlevelState* hl, enum EpdDrawMode mode, int temperature) {
@@ -133,4 +142,69 @@ int main(void) {
     assert(last_mode == MODE_GL16 && display_ghost_milli() == 3000);
     assert(display_temperature_c() == 25);
     puts("display auto waveform and ghost budget passed");
+    // AJie：智能刷新——按变化量选 DU/GL16、小变化只推外接矩形、没变化跳过、旋转换算、静置整理。
+    // AJie: smart present, DU/GL16 by what changed, only the bounding box for small changes, skip when nothing changed,
+    // rotation mapping, idle settle.
+    display_set_auto_promote(false);
+    s_w = 128; s_h = 32;  // 每行 64 字节、16 个字，共 32 行 = 2048 字节 / 64 bytes (16 words) per row, 32 rows = 2048 bytes
+    memset(front, 0xFF, FB_BYTES);
+    memset(back, 0xFF, FB_BYTES);
+    update_display_full(&hl);  // 残影账清零 / ledger reset
+    int before = draws;
+    update_display_page_smart(&hl, true);  // 一点没变 → 跳过 / no change: skipped
+    assert(draws == before);
+    // 第 16 行第 8 个字（字节 16*64+8*4）里一个像素变黑：物理像素 x 64..72、y 16..17。
+    // One pixel turns black in word 8 of row 16: physical x 64..72, y 16..17.
+    front[16 * 64 + 8 * 4] = 0x0F;
+    update_display_page_smart(&hl, true);
+    assert(draws == before + 1 && last_mode == MODE_DU && last_was_area);
+    // 横屏：逻辑矩形 = 物理矩形外扩 24 并裁到 128×32。/ Landscape: logical rect = physical rect grown by 24, clipped to 128x32.
+    assert(last_area.x == 40 && last_area.y == 0 && last_area.width == 56 && last_area.height == 32);
+    // 竖屏：逻辑 x = 物理 y、逻辑 y = 宽 - 物理 x（逻辑尺寸 32×128），与 epdiy 的 _inverse_rotated_area 互逆。
+    // Portrait: logical x = physical y, logical y = width - physical x (logical size 32x128); inverse of epdiy's _inverse_rotated_area.
+    s_rot = EPD_ROT_PORTRAIT;
+    front[16 * 64 + 8 * 4] = 0xFF;
+    update_display_page_smart(&hl, true);  // 变回白（又一次变化）/ back to white (another change)
+    assert(last_was_area && last_area.x == 0 && last_area.y == 32 && last_area.width == 32 && last_area.height == 56);
+    s_rot = EPD_ROT_LANDSCAPE;
+    // 中间灰 → GL16（区域，全像素）。/ A mid gray -> GL16 (region, full-pixel).
+    front[3 * 64 + 20] = 0x77;
+    update_display_page_smart(&hl, true);
+    assert(last_mode == MODE_GL16 && last_was_area);
+    // allow_du=false：只黑白变化也用 GL16。/ allow_du false: GL16 even for black/white-only changes.
+    front[5 * 64 + 40] = 0x00;
+    update_display_page_smart(&hl, false);
+    assert(last_mode == MODE_GL16);
+    // 大面积变化（超过 45%）→ 整屏。/ A large change (over 45%) -> whole screen.
+    for (size_t i = 0; i < FB_BYTES; i += 4) front[i] = (i / 4) & 1 ? 0x00 : 0xFF;
+    update_display_page_smart(&hl, true);
+    assert(!last_was_area && last_mode == MODE_DU);
+    // 夜间模式：front 是正常极性、back 是屏上极性，扫描要按极性对账；front==back 取反后才算“没变”。
+    // Night mode: front is the normal polarity and back the panel's; the scan compares across the polarity.
+    display_set_invert(true);
+    memcpy(front, front, FB_BYTES);
+    for (size_t i = 0; i < FB_BYTES; i++) back[i] = (uint8_t)~front[i];
+    before = draws;
+    update_display_page_smart(&hl, true);
+    assert(draws == before);  // 按极性对账没有变化 / no change across the polarity
+    display_set_invert(false);
+    // 静置整理：整屏 GL16，残影账减半，夜间模式不做。/ Idle settle: whole-screen GL16, ledger halved, not in night mode.
+    memcpy(back, front, FB_BYTES);
+    update_display_full(&hl);
+    update_display_mode(&hl, MODE_DU);
+    update_display_mode(&hl, MODE_DU);
+    const int g0 = display_ghost_milli();
+    assert(g0 >= 1500);
+    before = draws;
+    display_settle(&hl);
+    assert(draws == before + 1 && last_mode == MODE_GL16 && !last_was_area);
+    assert(display_ghost_milli() == g0 / 2);
+    display_set_invert(true);
+    before = draws;
+    display_settle(&hl);
+    assert(draws == before);
+    display_set_invert(false);
+    s_w = 16; s_h = 16;
+    puts("display smart present: skip, DU/GL16 choice, region rect (landscape and portrait), night polarity and idle settle passed");
+
 }

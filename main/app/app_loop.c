@@ -35,6 +35,7 @@
 #include "ajie_alarm.h"
 #include "ajie_reliability.h"
 #include "ajie_stats.h"
+#include "ajie_debug_console.h"
 #include "ajie_touch_catch.h"
 #include "ajie_guard.h"
 #include "ajie_sysx.h"
@@ -91,6 +92,10 @@ enum { EDGE_NONE = 0, EDGE_TOP, EDGE_BOTTOM };
 static int s_pk_count;
 static int64_t s_pk_deadline;
 static int64_t s_lock_ignore_until_ms;
+static int64_t s_last_present_ms;   // 最近一次推屏（静置整理用）/ last push (for idle settle)
+static bool s_settle_armed;         // 本次静止期是否还没整理过 / not yet settled in this still period
+#define IDLE_SETTLE_MS 45000
+#define IDLE_SETTLE_GHOST_MILLI 600
 
 /* ---- AJie 触摸中断（审计 B1）/ AJie touch interrupt (audit B1) ----
  * 默认关（APP_LOOP_TOUCH_IRQ=0）：行为与以前完全一样，每 5 ms 无条件读一次 CST836U。
@@ -302,11 +307,15 @@ void app_present(app_ctx_t* ctx, const app_desc_t* app, app_redraw_t redraw) {
             // Page level: Crisp FULL is GC16; GC16 too once the ghost budget is reached; else Smooth auto, others GL16.
             if ((profile == PROFILE_CRISP && redraw == APP_REDRAW_FULL) || display_cleanup_due())
                 result = update_display_full(ctx->hl);
+            else if (ajie_prefs_smart_refresh() && app != &app_book)
+                result = update_display_page_smart(ctx->hl, true);  // 按变化量选 DU/GL16 与区域 / pick DU/GL16 and region by the change
             else if (smooth) result = update_display_auto(ctx->hl);
             else result = update_display_mode(ctx->hl, APP_PAGE_REFRESH_MODE);
             break;
     }
     guard_draw_result(ctx->hl, result);
+    s_last_present_ms = esp_timer_get_time() / 1000;  // 静置整理从这里起算 / idle settle counts from here
+    s_settle_armed = true;
     // AJie OTA 健康判定：首页完成过正常整页刷新。/ AJie OTA health: the home page completed a normal full refresh.
     if (app == app_home_page()) ajie_rel_note_home(result == EPD_DRAW_SUCCESS);
 }
@@ -516,6 +525,7 @@ void app_loop_run(const app_loop_config_t* config) {
     cst836u_info_t touch_info = { 0 };
     cst836u_get_info(config->tp, &touch_info);
     ajie_touch_catch_init(config->tp);
+    ajie_debug_console_init();  // 串口调试命令口（握手后才生效，见 ajie_debug_console.h）/ serial debug command port (locked until a handshake)
     cst836u_touch_t latest = { 0 };
 
     app_ctx_t ctx = {
@@ -601,6 +611,19 @@ void app_loop_run(const app_loop_config_t* config) {
             }
         }
 
+        // 调试控制台注入的合成触摸帧（冒烟测试用，没握手时队列永远是空的）。/ Synthetic touch frames from the debug console (smoke test; the queue stays empty without a handshake).
+        {
+            uint16_t dx, dy;
+            bool dt;
+            if (ajie_debug_touch_frame(&dx, &dy, &dt)) {
+                memset(&touch, 0, sizeof(touch));
+                touch.x = dx; touch.y = dy;
+                touch.points[0].x = dx; touch.points[0].y = dy;
+                if (dt) { touch.touched = true; touch.count = 1; touch.points[0].active = true; touch.points[0].event = 0; }
+                else touch.points[0].event = 1;
+                err = ESP_OK;
+            }
+        }
         const bool pressed = touch.touched && !was_touched;
         const bool released = !touch.touched && was_touched;
         debounce_touch(&latest, &touch, released);
@@ -626,6 +649,9 @@ void app_loop_run(const app_loop_config_t* config) {
         bool selected_from_menu = false;
         // AJie 门卫：密码 / 儿童休息 / 护眼要强制切页。/ AJie guard: passcode / kid rest / eye care force a page.
         ctx.request_app = ajie_guard_poll(&ctx, current);
+        ajie_debug_loop_tick(current);
+        if (!ctx.request_app) ctx.request_app = ajie_debug_take_request();
+        if (ajie_debug_take_redraw()) app_present(&ctx, current, APP_REDRAW_CLEAN);
 
         if (ctx.now_ms - last_media_poll_ms >= MEDIA_POLL_INTERVAL_MS) {
             last_media_poll_ms = ctx.now_ms;
@@ -916,6 +942,18 @@ void app_loop_run(const app_loop_config_t* config) {
                 );
                 last_input_ms = ctx.now_ms;
             }
+        }
+
+        // AJie 静置整理（设置里开了才做）：页面静止 45 s、没人碰、不在阅读器和夜间、残影账有一定量时，做一次不闪的整屏 GL16。
+        // AJie idle settle (only when enabled): after 45 s of stillness, no touch, not in the reader or night mode, and a
+        // ghost ledger worth cleaning, one flash-free whole-screen GL16 pulls back the gray drift.
+        if (s_settle_armed && ajie_prefs_idle_settle() && !ajie_prefs_night() && !menu_open && !touch.touched &&
+            current != &app_book && !current->holds_pmu && !ctx.request_app && !ctx.request_menu && !ctx.request_return &&
+            ctx.now_ms - last_input_ms >= IDLE_SETTLE_MS && ctx.now_ms - s_last_present_ms >= IDLE_SETTLE_MS &&
+            display_ghost_milli() >= IDLE_SETTLE_GHOST_MILLI) {
+            s_settle_armed = false;
+            guard_draw_result(ctx.hl, display_settle(ctx.hl));
+            s_last_present_ms = esp_timer_get_time() / 1000;
         }
 
         // 设置里存的字体在 SD 卡上，开机时卡可能还没挂好，这里定期重试。

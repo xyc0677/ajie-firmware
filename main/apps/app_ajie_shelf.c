@@ -28,7 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
+#include "book_formats.h"
 #include "ajie_lunar.h"
 #include "ajie_prefs.h"
 #include "ajie_shelves.h"
@@ -96,7 +98,8 @@ static bool status_ok(const aj_book_t* b, int st) {
 static bool book_ok(const aj_book_t* b, int f) {
     if (!b || !ajie_shelves_match(b, f) || !ajie_guard_book_ok(b)) return false;  // AJie 儿童模式只列允许的分类 / kid mode: allowed categories only
     if (!status_ok(b, s_stat)) return false;
-    if (s_query[0] && !read_pico_search_match(b->title, s_query) && !(b->author[0] && read_pico_search_match(b->author, s_query))) return false;
+    if (s_query[0] && !read_pico_search_match(b->title, s_query) && !(b->author[0] && read_pico_search_match(b->author, s_query)) &&
+        !(b->series[0] && read_pico_search_match(b->series, s_query))) return false;
     return true;
 }
 
@@ -164,7 +167,9 @@ static void chip(uint8_t* fb, EpdRect r, const char* label, bool on) {
     const int rad = aj_style() == 0 ? 0 : 24;
     if (on) aj_round_fill(fb, r, rad, AJ_INK);
     else aj_round_stroke(fb, r, rad, 2, AJ_INK);
-    aj_text_center_t(fb, r.x + r.width / 2, r.y + (r.height - AJ_PX_SMALL) / 2 - 3, AJ_PX_SMALL, label, on, on ? 15 : AJ_T_INK, on ? 0 : 15);
+    int px = AJ_PX_SMALL;  // 英文或大字号下标签变宽：缩小到放进胶囊 / English or the large UI widens labels: shrink to fit
+    while (px > 18 && aj_text_w(px, label, on) > r.width - 12) px -= 2;
+    aj_text_center_t(fb, r.x + r.width / 2, r.y + (r.height - px) / 2 - 3, px, label, on, on ? 15 : AJ_T_INK, on ? 0 : 15);
 }
 
 static void draw_plank(uint8_t* fb, int y) {
@@ -407,6 +412,7 @@ static void fmt_size(uint32_t s, char* out, size_t cap) {
     else snprintf(out, cap, "%u KB", (unsigned)((s + 1023) / 1024));
 }
 
+static EpdRect s_det_author, s_det_series;  // 详情里作者/系列行的位置，点一下就按它筛选 / Detail rows for author/series; a tap filters by it
 static int detail_line(uint8_t* fb, int x, int y, int w, const char* k, const char* v) {
     aj_text_t(fb, x, y, AJ_PX_TINY, k, true, AJ_T_INK, 15);
     return aj_text_wrap_t(fb, x + 120, y - 4, w - 120, AJ_PX_BODY, AJ_PX_BODY + 8, v, 2, false, AJ_T_INK, 15) + 14;
@@ -420,14 +426,23 @@ static void draw_detail(uint8_t* fb, const aj_book_t* b) {
     aj_fill(fb, (EpdRect){ x, y, w, 4 }, AJ_INK);
     y += 30;
     char v[160], sz[24];
+    const int y_author = y;
     y = detail_line(fb, x, y, w, "作者", b->author[0] ? b->author : "未知");
+    s_det_author = b->author[0] ? (EpdRect){ x, y_author - 8, w, y - y_author + 4 } : (EpdRect){0};
+    s_det_series = (EpdRect){0};
+    if (b->series[0]) {
+        const int y_series = y;
+        y = detail_line(fb, x, y, w, "系列", b->series);
+        s_det_series = (EpdRect){ x, y_series - 8, w, y - y_series + 4 };
+    }
+    if (b->publisher[0]) y = detail_line(fb, x, y, w, "出版社", b->publisher);
     int c = ajie_shelves_of(b);
     char cat[AJ_SHELF_NAME_MAX] = "未分类";
     if (c >= 0) ajie_shelves_name(c, cat, sizeof(cat));
     snprintf(v, sizeof(v), "%s%s", cat, c >= 0 && !ajie_shelves_has_tag(b) ? "（文件夹）" : "");
     y = detail_line(fb, x, y, w, "分类", v);
     fmt_size(b->size, sz, sizeof(sz));
-    snprintf(v, sizeof(v), "%s · %s", b->epub ? "EPUB" : "TXT", sz);
+    snprintf(v, sizeof(v), "%s · %s", book_format_label((book_format_t)b->fmt)[0] ? book_format_label((book_format_t)b->fmt) : "TXT", sz);
     y = detail_line(fb, x, y, w, "文件", v);
     snprintf(v, sizeof(v), b->has_progress ? "已读 %d%%" : "还没读", b->pct);
     y = detail_line(fb, x, y, w, "进度", v);
@@ -480,12 +495,14 @@ static bool is_current(const aj_book_t* b) {
 
 static void draw_badge(uint8_t* fb, int x, int y) {
     aj_fill(fb, (EpdRect){ x, y, 80, 30 }, AJ_INK);
-    aj_text_center_t(fb, x + 40, y + 2, AJ_PX_TINY, "正在读", true, 15, 0);
+    int px = AJ_PX_TINY;
+    while (px > 16 && aj_text_w(px, "正在读", true) > 72) px -= 2;
+    aj_text_center_t(fb, x + 40, y + 2, px, "正在读", true, 15, 0);
 }
 
 static void draw_progress_line(uint8_t* fb, const aj_book_t* b, int x, int y, int w) {
     char t[24];
-    if (b->has_progress && b->pct > 0) snprintf(t, sizeof(t), "已读 %d%%", b->pct);
+    if (b->has_progress && b->pct > 0) snprintf(t, sizeof(t), aj_tr("已读 %d%%"), b->pct);
     else snprintf(t, sizeof(t), "未读");
     aj_text_t(fb, x, y, AJ_PX_TINY, t, false, AJ_T_INK, 15);
     aj_progress(fb, (EpdRect){ x, y + AJ_PX_TINY + 8, w, 12 }, b->has_progress ? b->pct : 0, AJ_LINE);
@@ -498,7 +515,7 @@ static void draw_empty(uint8_t* fb) {
         aj_text_center_t(fb, AJ_W / 2, y + 60, AJ_PX_SMALL, "打开「传书」，用手机把书放上来", false, AJ_T_INK, 15);
     } else if (s_query[0]) {
         char t[80];
-        snprintf(t, sizeof(t), "没有找到「%s」", s_query);
+        snprintf(t, sizeof(t), aj_tr("没有找到「%s」"), s_query);
         aj_text_center_t(fb, AJ_W / 2, y, AJ_PX_H2, t, true, AJ_T_INK, 15);
         aj_text_center_t(fb, AJ_W / 2, y + 60, AJ_PX_SMALL, "可以用书名全拼或拼音首字母搜", false, AJ_T_INK, 15);
     } else if (s_stat == ST_READING || s_stat == ST_DONE || s_stat == ST_RECENT) {
@@ -537,7 +554,7 @@ static void shelf_render(app_ctx_t* ctx, uint8_t* fb) {
     if (s_scanned && ajie_library_count()) {
         char sub[96];
         if (s_query[0]) snprintf(sub, sizeof(sub), "搜「%.12s」· %d 本", s_query, s_mapn);
-        else snprintf(sub, sizeof(sub), "%d 本 · 第 %d/%d 页", s_mapn, s_page + 1, pages());
+        else snprintf(sub, sizeof(sub), aj_tr("%d 本 · 第 %d/%d 页"), s_mapn, s_page + 1, pages());
         aj_text_t(fb, AJ_MARGIN + aj_text_w(AJ_PX_H1, "书架", true) + 20, AJ_STATUS_H + 50, AJ_PX_TINY, sub, false, AJ_T_INK, 15);
         draw_chips(fb);
         draw_tabs(fb);
@@ -641,7 +658,7 @@ static app_redraw_t delete_gesture(const ui_gesture_event_t* ev) {
             ajie_shelves_refresh();
             rebuild();
             if (s_page >= pages()) s_page = pages() - 1;
-            snprintf(s_toast, sizeof(s_toast), "已删除《%s》", title);
+            snprintf(s_toast, sizeof(s_toast), aj_tr("已删除《%s》"), title);
         } else snprintf(s_toast, sizeof(s_toast), "删除失败（%s），请重试", esp_err_to_name(err));
         return APP_REDRAW_CLEAN;
     }
@@ -731,7 +748,25 @@ static app_redraw_t overlay_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev
             if (ui_rect_hit(menu_btn(3), x, y) || !ui_rect_hit(card_at(MENU_Y, MENU_H), x, y)) { s_ov = O_NONE; return APP_REDRAW_PAGE; }
             return APP_REDRAW_NONE;
         case O_DELETE: return delete_gesture(ev);
-        case O_DETAIL: s_ov = O_NONE; return APP_REDRAW_PAGE;
+        case O_DETAIL: {
+            // 点作者或系列那一行：按它筛选书架（等同搜索）。/ Tapping the author or series row filters the shelf by it (like a search).
+            const aj_book_t* db = s_target >= 0 ? ajie_library_at(s_target) : NULL;
+            const char* pick = NULL;
+            if (db && s_det_author.width && ui_rect_hit(s_det_author, x, y)) pick = db->author;
+            else if (db && s_det_series.width && ui_rect_hit(s_det_series, x, y)) pick = db->series;
+            if (pick && pick[0]) {
+                size_t qn = strlen(pick);
+                if (qn >= sizeof(s_query)) { qn = sizeof(s_query) - 1; while (qn && ((unsigned char)pick[qn] & 0xc0) == 0x80) --qn; }  // 在字符边界截断 / cut on a character boundary
+                memcpy(s_query, pick, qn);
+                s_query[qn] = 0;
+                rebuild();
+                s_page = 0;
+                s_ov = O_NONE;
+                return APP_REDRAW_FULL;
+            }
+            s_ov = O_NONE;
+            return APP_REDRAW_PAGE;
+        }
         case O_PICK: case O_FILTER: return list_gesture(ev);
         case O_KB: return kb_gesture(ctx, ev);
         default: return APP_REDRAW_NONE;

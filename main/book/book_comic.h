@@ -44,3 +44,17 @@ esp_err_t book_comic_page_bytes(size_t i, uint8_t** data, size_t* len);
 const char* book_comic_error(void);
 /// 自然排序比较（数字段按数值）。主机可测。/ Natural-order compare (digit runs by value). Host-testable.
 int book_comic_natcmp(const char* a, const char* b);
+
+/* ---- 文字型 PDF / Text PDF ----
+ * 页数 book_pdf_text_pages()，每页的文字 book_pdf_text_page()（UTF-8，PSRAM，调用方 free，段落以 '\n' 分隔，可能为空）。
+ * book_pdf_text_probe 先试着当文字型打开并保持（后面的 book_pdf_text_open 同一路径直接复用）；扫描版/漫画/加密/损坏返回 false 且不保持。
+ * Pages via book_pdf_text_pages(), each page's text via book_pdf_text_page() (UTF-8, PSRAM, caller frees, paragraphs separated by '\n', may be empty).
+ * book_pdf_text_probe tries to open the file as a text PDF and keeps it open (a later book_pdf_text_open of the same path reuses it); a scanned,
+ * comic, encrypted or broken PDF returns false and nothing is kept. */
+bool book_pdf_text_probe(const char* path);
+esp_err_t book_pdf_text_open(const char* path);
+void book_pdf_text_close(void);
+size_t book_pdf_text_pages(void);
+esp_err_t book_pdf_text_page(size_t i, char** utf8, size_t* len);
+/// 取不出字的字符码个数（没有 ToUnicode 的 CID 字体）。/ How many character codes could not be decoded (CID fonts without ToUnicode).
+size_t book_pdf_text_undecoded(void);

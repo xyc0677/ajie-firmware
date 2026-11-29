@@ -15,6 +15,7 @@
  * Frozen: clear a matching regular replacement backup before deletion; restore backup-only books first and preserve recovery on failure.
  */
 #include "book_store.h"
+#include "book_formats.h"
 #include "book_progress.h"
 
 #include <errno.h>
@@ -148,7 +149,7 @@ esp_err_t book_store_delete(const char* path, bool* removed) {
         if (*p < 32 || *p == 127 || *p == '/' || *p == '\\' || *p == ':') return ESP_ERR_INVALID_ARG;
     }
     const char* ext = strrchr(name, '.');
-    if (!ext || (strcasecmp(ext, ".txt") && strcasecmp(ext, ".epub"))) return ESP_ERR_INVALID_ARG;
+    if (!ext || !book_format_listable(book_format_of(name))) return ESP_ERR_INVALID_ARG;
     struct stat st;
     if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return ESP_ERR_INVALID_STATE;
     // FAT 没有符号链接；主机测试用 lstat，确保不会跟随主机链接删其他文件。

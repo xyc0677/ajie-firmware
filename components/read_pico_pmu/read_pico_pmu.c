@@ -408,8 +408,22 @@ static int64_t s_edge_click_us;
 static uint32_t s_edge_ts_ms;      // 边沿被看到那一刻的 PMU 时钟 / PMU clock when the edge was seen
 static bool s_edge_pending;        // 还在等这次按下对应的 KEY_DOWN 事件 / Still waiting for this press's KEY_DOWN event
 
+// AJie 调试控制台：注入电源键点击（仅 ajie_debug_console 在握手后调用）。n=2 表示一次双击（时间戳相隔 100 ms）。
+// AJie debug console: inject power-key clicks (called only by ajie_debug_console after its handshake). n=2 is one double click (stamps 100 ms apart).
+static volatile int s_inject_clicks;
+void read_pico_pmu_debug_inject_clicks(int n) { if (n > 0 && n <= 4) s_inject_clicks += n; }
+
 int read_pico_pmu_take_key_clicks(void) {
     int lock = 0;
+    if (s_inject_clicks > 0) {
+        const int n = s_inject_clicks;
+        s_inject_clicks = 0;
+        const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        s_click_ts_prev = n >= 2 ? now_ms - 100 : s_click_ts_last;
+        s_click_ts_last = now_ms;
+        s_click_ts_valid = 2;
+        lock += n;
+    }
     for (int i = 0; i < PMU_EVENT_FIFO_DEPTH; i++) {
         if (read_pico_pmu_poll() != ESP_OK) break;
         // AJie：STATUS 里的按键状态一抬头就算按下，比等事件队列早；之后同一次按下的 KEY_DOWN 事件不再重复计。

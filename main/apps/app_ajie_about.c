@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
 #include "ajie_reliability.h"
 #include "ajie_ui.h"
@@ -39,7 +40,7 @@ static void about_render(app_ctx_t* ctx, uint8_t* fb) {
     const esp_app_desc_t* d = esp_app_get_description();
     char v[64];
     aj_text_t(fb, card.x + 36, card.y + 24, 80, "AJie", true, 15, 0);
-    snprintf(v, sizeof(v), "版本 %s  ·  %s", d->version, d->date);
+    snprintf(v, sizeof(v), aj_tr("版本 %s  ·  %s"), d->version, d->date);
     aj_text_t(fb, card.x + 40, card.y + 128, AJ_PX_SMALL, v, false, 11, 0);
 
     int y = card.y + card.height + 16;
@@ -52,7 +53,7 @@ static void about_render(app_ctx_t* ctx, uint8_t* fb) {
     y = aj_list_row(fb, y, AJ_ICON_POWER, "电池", v, false, false, NULL);
     read_pico_sd_info_t sd = {0};
     if (read_pico_sd_get_info(&sd) == ESP_OK && sd.mounted && sd.capacity_bytes) {
-        snprintf(v, sizeof(v), "剩余 %.1f / %.1f GB", sd.free_bytes / 1073741824.0, sd.capacity_bytes / 1073741824.0);
+        snprintf(v, sizeof(v), aj_tr("剩余 %.1f / %.1f GB"), sd.free_bytes / 1073741824.0, sd.capacity_bytes / 1073741824.0);
     } else snprintf(v, sizeof(v), sd.present ? "未挂载" : "未插卡");
     y = aj_list_row(fb, y, AJ_ICON_STORAGE, "存储卡", v, true, false, &s_card);
     uint8_t mac[6] = {0};
@@ -66,7 +67,7 @@ static void about_render(app_ctx_t* ctx, uint8_t* fb) {
     // AJie：最近一次崩溃时间，点进诊断与恢复页（许可信息挪到页脚）。/ AJie: latest crash time, opening the
     // diagnostics page (license info moved to the footer).
     char crash[40];
-    if (ajie_rel_last_crash(crash, sizeof(crash))) snprintf(v, sizeof(v), "最近崩溃 %s", crash);
+    if (ajie_rel_last_crash(crash, sizeof(crash))) snprintf(v, sizeof(v), aj_tr("最近崩溃 %s"), crash);
     else snprintf(v, sizeof(v), "无崩溃记录");
     y = aj_list_row(fb, y, AJ_ICON_INFO, "诊断与恢复", v, true, true, &s_diag);
     aj_text_center_t(fb, AJ_W / 2, AJ_H - 60, AJ_PX_TINY, "基于小纸 Pico 官方固件与 CrossMux · Apache-2.0/MIT/OFL",

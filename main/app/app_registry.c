@@ -44,6 +44,8 @@ extern const app_desc_t app_ajie_calculator;
 extern const app_desc_t app_ajie_sync;
 extern const app_desc_t app_ajie_fontstore;
 extern const app_desc_t app_ajie_netdiag;
+extern const app_desc_t app_ajie_graycal;  // AJie 灰阶条校准 / AJie gray-ramp calibration
+extern const app_desc_t app_ajie_onboard;  // AJie 新手引导 / AJie first-run guide
 extern const app_desc_t app_ajie_files;
 extern const app_desc_t app_ajie_words;
 extern const app_desc_t app_ajie_poems;
@@ -111,6 +113,8 @@ static const app_desc_t* const s_apps[] = {
     &app_ajie_sync,
     &app_ajie_fontstore,
     &app_ajie_netdiag,
+    &app_ajie_graycal,
+    &app_ajie_onboard,
     &app_ajie_files,
     &app_ajie_words,
     &app_ajie_poems,

@@ -10,6 +10,6 @@ mkdir -p "$OUT"
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers \
     -DAJ_FB_DIRECT -DAJ_OVERLAY_DIR="\"$OUT\"" \
     -Itools/ajie_ui_fast_stubs -Itools/ajie_preview/stubs -Imain -Imain/ui -Imain/font -Imain/book \
-    tools/ajie_overlay_host_test.c main/ajie_overlay.c main/ui/ajie_ui.c tools/ajie_preview/poems_blob.c \
+    tools/ajie_overlay_host_test.c main/ajie_overlay.c main/ui/ajie_ui.c main/ajie_i18n.c tools/ajie_preview/poems_blob.c \
     -o "$OUT/overlay_test" -lm -lz
 "$OUT/overlay_test" "$OUT"

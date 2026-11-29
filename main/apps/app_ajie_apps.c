@@ -21,6 +21,7 @@
 
 #include "ajie_common.h"
 #include "ajie_guard.h"
+#include "ajie_prefs.h"
 #include "ajie_ui.h"
 #include "ajie_userdata.h"
 #include "app.h"
@@ -217,7 +218,16 @@ static const char* s_note;  // 长按后的一行提示，下一次操作清掉 
 static uint8_t s_vis[TILES];
 static int s_nvis;
 
-static bool tile_ok(int i) { return !ajie_guard_kid_blocked(k_tiles[i].app); }
+// 精简模式：只留 阅读 / 学习 / 工具 三类（再去掉“订阅”），游戏、生活、信息、效率都收起来。
+// Lean mode keeps only Read / Study / Tool (minus "Subscriptions"); games, life, info and focus tabs are hidden.
+static bool cat_visible(int c) {
+    return !ajie_prefs_lean() || c == CAT_FREQ || c == CAT_READ || c == CAT_STUDY || c == CAT_TOOL;
+}
+static bool lean_tile_ok(int i) {
+    if (!ajie_prefs_lean()) return true;
+    return cat_visible(k_tiles[i].cat) && k_tiles[i].app != &app_ajie_subs;
+}
+static bool tile_ok(int i) { return !ajie_guard_kid_blocked(k_tiles[i].app) && lean_tile_ok(i); }
 
 // 常用：固定的按固定顺序，其余按次数降序、最近优先；还没有记录时给一组默认。
 // Frequent: pins in pin order, then by count (desc) and recency; a default set before any record exists.
@@ -243,7 +253,7 @@ static void build_freq(void) {
     }
     for (int k = 0; k < nc && s_nvis < FREQ_MAX; k++) s_vis[s_nvis++] = (uint8_t)cand[k];
     if (s_nvis) return;
-    static const char* const k_default[] = { "万年历", "番茄钟", "待办", "天气", "背单词", "诗词", "数独", "画板" };
+    static const char* const k_default[] = { "传书", "背单词", "诗词", "文件", "番茄钟", "待办", "万年历", "天气" };
     for (unsigned d = 0; d < sizeof(k_default) / sizeof(k_default[0]); d++)
         for (int i = 0; i < TILES; i++)
             if (!strcmp(k_tiles[i].label, k_default[d]) && tile_ok(i)) { s_vis[s_nvis++] = (uint8_t)i; break; }
@@ -296,7 +306,7 @@ static void apps_render(app_ctx_t* ctx, uint8_t* fb) {
     char note[32] = "";
     if (pages() > 1) snprintf(note, sizeof(note), "%d / %d", s_page + 1, pages());
     aj_header(fb, "应用", true, note[0] ? note : NULL);
-    for (int c = 0; c < CAT_COUNT; c++) draw_tab(fb, c);
+    for (int c = 0; c < CAT_COUNT; c++) if (cat_visible(c)) draw_tab(fb, c);
     for (int i = s_page * PER_PAGE; i < s_nvis && i < (s_page + 1) * PER_PAGE; i++) {
         const EpdRect r = tile_rect(i);
         aj_icon_tile(fb, r, k_tiles[s_vis[i]].icon, k_tiles[s_vis[i]].label, false);
@@ -315,15 +325,26 @@ static void set_cat(int c) {
     build_visible();
 }
 
+// 左右滑换分类时跳过被精简模式收起的分类。/ Swiping between categories skips those hidden by lean mode.
+static int step_cat(int from, int dir) {
+    int c = from;
+    for (int k = 0; k < CAT_COUNT; k++) {
+        c = (c + dir + CAT_COUNT) % CAT_COUNT;
+        if (cat_visible(c)) return c;
+    }
+    return from;
+}
+
 static void apps_enter(app_ctx_t* ctx) {
     (void)ctx;
     ui_menu_handle_set_enabled(false);
     usage_load();  // 换了用户要重读 / Re-read in case the user changed
+    if (s_cat >= 0 && !cat_visible(s_cat)) s_cat = -1;  // 精简模式刚打开：当前分类被收起了 / lean mode just turned on: the current tab is hidden
     if (s_cat < 0) {
         s_cat = CAT_FREQ;
         build_visible();
         // 常用里什么都没有（全被儿童模式拦了）就从第一个有内容的分类开始。/ Start at the first non-empty category if Frequent is empty.
-        for (int c = 0; c < CAT_COUNT && !s_nvis; c++) set_cat(c);
+        for (int c = 0; c < CAT_COUNT && !s_nvis; c++) if (cat_visible(c)) set_cat(c);
     }
     build_visible();
 }
@@ -341,10 +362,10 @@ static app_redraw_t apps_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
     const bool had_note = s_note && ev->type != UI_GESTURE_PRESS && ev->type != UI_GESTURE_CANCEL;
     if (had_note) s_note = NULL;
     switch (ev->type) {
-    case UI_GESTURE_SWIPE_L: set_cat(s_cat + 1); return APP_REDRAW_PAGE;
+    case UI_GESTURE_SWIPE_L: set_cat(step_cat(s_cat, 1)); return APP_REDRAW_PAGE;
     case UI_GESTURE_SWIPE_R:
         if (s_cat == 0) { ctx->request_return = true; return APP_REDRAW_NONE; }
-        set_cat(s_cat - 1);
+        set_cat(step_cat(s_cat, -1));
         return APP_REDRAW_PAGE;
     case UI_GESTURE_SWIPE_U:
         if (s_page + 1 < pages()) { s_page++; return APP_REDRAW_PAGE; }
@@ -366,7 +387,7 @@ static app_redraw_t apps_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
     }
     if (ui_rect_hit(aj_header_back_rect(), ev->x0, ev->y0)) { ctx->request_return = true; return APP_REDRAW_NONE; }
     for (int c = 0; c < CAT_COUNT; c++)
-        if (ui_rect_hit(tab_rect(c), ev->x0, ev->y0)) {
+        if (cat_visible(c) && ui_rect_hit(tab_rect(c), ev->x0, ev->y0)) {
             if (c == s_cat) return had_note ? APP_REDRAW_PAGE : APP_REDRAW_NONE;
             set_cat(c);
             return APP_REDRAW_PAGE;

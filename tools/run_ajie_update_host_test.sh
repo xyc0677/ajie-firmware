@@ -39,3 +39,10 @@ python3 tools/make_update_manifest.py --dist "$FAKE" -o "$FAKE/nomirror.json" --
 python3 -c "import json,sys; j=json.load(open('$FAKE/nomirror.json')); assert 'mirrors' not in j['app'] and 'mirrors' not in j['assets']; print('--no-mirrors OK')"
 python3 tools/make_update_manifest.py --dist "$FAKE" -o "$FAKE/custom.json" --mirror-base https://x.example/fw/ >/dev/null
 python3 -c "import json; j=json.load(open('$FAKE/custom.json')); assert j['app']['mirrors']==['https://x.example/fw/AJie-$ver-app.bin'], j; print('--mirror-base OK')"
+# 清单签名：设备端拼出的被签名消息要与 Python 签名端一致，签名通过、篡改不过。
+# Manifest signature: the device-built signed message must equal the Python signer's; a signature verifies, tampering does not.
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+    -Imain -Imanaged_components/espressif__cjson/cJSON \
+    tools/ajie_sigmsg_tool.c main/ajie_update_src.c managed_components/espressif__cjson/cJSON/cJSON.c \
+    -o "$OUT/sigmsg_tool" -lm
+python3 tools/test_update_signature.py "$OUT/sigmsg_tool" "$OUT/sig-work"

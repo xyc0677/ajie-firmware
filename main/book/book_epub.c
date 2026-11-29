@@ -886,10 +886,13 @@ uint32_t book_epub_chapter_byte_offset(const book_epub_t *book, size_t i) { retu
 
 // 只读 container 与 OPF，不建章节表；书架和首页用。
 // Reads container and OPF only, without building chapters; for the shelf and launcher.
-esp_err_t book_epub_info(const char *path, char *title, size_t title_cap, char *author, size_t author_cap,
-                         uint8_t **cover, size_t *cover_len, size_t cover_limit) {
+esp_err_t book_epub_info_ex(const char *path, char *title, size_t title_cap, char *author, size_t author_cap,
+                            char *series, size_t series_cap, char *publisher, size_t publisher_cap,
+                            uint8_t **cover, size_t *cover_len, size_t cover_limit) {
     if (title && title_cap) title[0] = 0;
     if (author && author_cap) author[0] = 0;
+    if (series && series_cap) series[0] = 0;
+    if (publisher && publisher_cap) publisher[0] = 0;
     if (cover) *cover = NULL;
     if (cover_len) *cover_len = 0;
     book_epub_t book = {0};
@@ -911,12 +914,22 @@ esp_err_t book_epub_info(const char *path, char *title, size_t title_cap, char *
         while (xml_next(&xml, &t)) {
             if (t.kind == XML_OPEN && local_name(t.name, "title") && title && title_cap && !title[0]) in_field = t.empty ? 0 : 1;
             else if (t.kind == XML_OPEN && local_name(t.name, "creator") && author && author_cap && !author[0]) in_field = t.empty ? 0 : 2;
+            else if (t.kind == XML_OPEN && local_name(t.name, "publisher") && publisher && publisher_cap && !publisher[0]) in_field = t.empty ? 0 : 3;
+            else if (t.kind == XML_OPEN && local_name(t.name, "meta") && series && series_cap && !series[0] && !t.empty &&
+                     attribute(t, "property", name, sizeof(name)) && !strcmp(name, "belongs-to-collection")) in_field = 4;
             else if (t.kind == XML_TEXT && in_field == 1) { (void)decode(t.text, title, title_cap, true, t.cdata); }
             else if (t.kind == XML_TEXT && in_field == 2) { (void)decode(t.text, author, author_cap, true, t.cdata); }
+            else if (t.kind == XML_TEXT && in_field == 3) { (void)decode(t.text, publisher, publisher_cap, true, t.cdata); }
+            else if (t.kind == XML_TEXT && in_field == 4) { (void)decode(t.text, series, series_cap, true, t.cdata); }
             else if (t.kind == XML_CLOSE) in_field = 0;
             if (t.kind == XML_OPEN && local_name(t.name, "meta") && attribute(t, "name", name, sizeof(name)) &&
                 !strcmp(name, "cover") && attribute(t, "content", content, sizeof(content))) {
                 snprintf(meta_cover, sizeof(meta_cover), "%s", content);
+            }
+            // calibre 的系列：<meta name="calibre:series" content="…"/>。/ calibre's series.
+            if (t.kind == XML_OPEN && local_name(t.name, "meta") && series && series_cap && attribute(t, "name", name, sizeof(name)) &&
+                !strcmp(name, "calibre:series") && attribute(t, "content", content, sizeof(content))) {
+                snprintf(series, series_cap, "%s", content);
             }
         }
         // 第二遍：manifest 里的封面图。/ Pass two: the cover image in the manifest.
@@ -958,4 +971,36 @@ esp_err_t book_epub_info(const char *path, char *title, size_t title_cap, char *
     free(cover_path);
     zip_close(book.zip);
     return err;
+}
+
+esp_err_t book_epub_info(const char *path, char *title, size_t title_cap, char *author, size_t author_cap,
+                         uint8_t **cover, size_t *cover_len, size_t cover_limit) {
+    return book_epub_info_ex(path, title, title_cap, author, author_cap, NULL, 0, NULL, 0, cover, cover_len, cover_limit);
+}
+
+// AJie：识别固定版式（pre-paginated）与朗读同步（media overlay）的 EPUB 3，只用于给用户一个提示；不影响阅读。
+// AJie: recognise fixed-layout (pre-paginated) and media-overlay EPUB 3 books, only to give the user a hint; reading is unaffected.
+unsigned book_epub_layout_flags(const char *path) {
+    book_epub_t book = {0};
+    unsigned flags = 0;
+    if (zip_open(path, &book.zip) != ESP_OK) return 0;
+    char *opf = psram(EPUB_PATH_CAP);
+    char *text = NULL; size_t len = 0;
+    if (opf && container_path(&book, opf) == ESP_OK && load_entry_limit(&book, zip_find(book.zip, opf), &text, &len, ZIP_OUTPUT_MAX) == ESP_OK) {
+        xml_t xml; token_t t; char name[48], mo[EPUB_ID_CAP];
+        int in_layout = 0;
+        xml_reader(&xml, text, len);
+        while (xml_next(&xml, &t)) {
+            if (t.kind == XML_OPEN && local_name(t.name, "meta") && !t.empty && attribute(t, "property", name, sizeof(name)) && !strcmp(name, "rendition:layout")) in_layout = 1;
+            else if (t.kind == XML_TEXT && in_layout) { for (size_t k = 0; k + 13 <= t.text.n; k++) if (!memcmp(t.text.p + k, "pre-paginated", 13)) { flags |= BOOK_EPUB_FIXED_LAYOUT; break; }
+                in_layout = 0;
+            }
+            else if (t.kind == XML_CLOSE) in_layout = 0;
+            if (t.kind == XML_OPEN && local_name(t.name, "item") && attribute(t, "media-overlay", mo, sizeof(mo))) flags |= BOOK_EPUB_MEDIA_OVERLAY;
+        }
+    }
+    free(text);
+    free(opf);
+    zip_close(book.zip);
+    return flags;
 }

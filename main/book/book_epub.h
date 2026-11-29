@@ -49,6 +49,16 @@ uint32_t book_epub_chapter_byte_offset(const book_epub_t *book, size_t index);
 /// cover_limit bounds the cover size; any output may be NULL.
 esp_err_t book_epub_info(const char *path, char *title, size_t title_cap, char *author, size_t author_cap,
                          uint8_t **cover, size_t *cover_len, size_t cover_limit);
+/// 同上，另读系列（calibre:series 或 EPUB3 belongs-to-collection）和出版社；这两项可为 NULL。
+/// Same, plus the series (calibre:series or EPUB3 belongs-to-collection) and the publisher; either may be NULL.
+esp_err_t book_epub_info_ex(const char *path, char *title, size_t title_cap, char *author, size_t author_cap,
+                            char *series, size_t series_cap, char *publisher, size_t publisher_cap,
+                            uint8_t **cover, size_t *cover_len, size_t cover_limit);
+
+/// AJie：EPUB 3 的固定版式 / 朗读同步标记（只用于提示，阅读照常）。 / EPUB 3 fixed-layout / media-overlay flags (a hint only; reading works as usual).
+#define BOOK_EPUB_FIXED_LAYOUT 1u
+#define BOOK_EPUB_MEDIA_OVERLAY 2u
+unsigned book_epub_layout_flags(const char *path);
 
 /* ---- AJie 书目索引缓存 / AJie book index cache ----
  * TF 卡上的 EPUB 第一次打开后，把 ZIP 中央目录、spine 章节表（ZIP 序号、累计字节、目录标题）和书名写进

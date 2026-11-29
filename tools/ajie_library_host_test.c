@@ -59,6 +59,10 @@ esp_err_t read_pico_sd_get_info(read_pico_sd_info_t* i) {
 esp_err_t book_epub_info(const char* p, char* t, size_t tc, char* a, size_t ac, uint8_t** c, size_t* cl, size_t lim) {
     (void)p; (void)t; (void)tc; (void)a; (void)ac; (void)lim; *c = NULL; *cl = 0; return ESP_FAIL;
 }
+esp_err_t book_epub_info_ex(const char* p, char* t, size_t tc, char* a, size_t ac, char* se, size_t sc, char* pu, size_t pc,
+                            uint8_t** c, size_t* cl, size_t lim) {
+    (void)p; (void)t; (void)tc; (void)a; (void)ac; (void)se; (void)sc; (void)pu; (void)pc; (void)lim; *c = NULL; *cl = 0; return ESP_FAIL;
+}
 bool book_image_decode(const uint8_t* d, size_t l, size_t b, uint8_t** p, uint16_t* w, uint16_t* h) {
     (void)d; (void)l; (void)b; *p = NULL; *w = *h = 0; return false;
 }
@@ -83,10 +87,10 @@ int main(void) {
     mkdir("build", 0755);
     mkdir("build/ajie-library-host", 0755);
     mkdir(s_root, 0755);
-    const char* names[] = { "a.txt", "read-b.epub", "c.cbz", "d.pdf", "e.mobi" };
+    const char* names[] = { "a.txt", "read-b.epub", "c.cbz", "d.pdf", "e.xyz" };
     for (int i = 0; i < 5; i++) touch(names[i]);
 
-    assert(ajie_library_scan() == 4);  // .mobi 不收 / .mobi is not listed
+    assert(ajie_library_scan() == 4);  // .xyz 不收（.mobi 现在收了）/ .xyz is not listed (.mobi is listed now)
     const int fopen_first = s_fopens;
     assert(fopen_first == 1);  // 只有 EPUB 读封面缓存头 / only the EPUB reads a cover header
 

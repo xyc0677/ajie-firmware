@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "ajie_sysx.h"
+#include "book_formats.h"
 #include "book_progress.h"
 #include "book_store.h"
 #include "cJSON.h"
@@ -308,7 +309,7 @@ static void safe_name(const char* lpath, char* out, size_t n) {
 
 static bool ext_ok(const char* name) {
     const char* e = strrchr(name, '.');
-    return e && (!strcasecmp(e, ".epub") || !strcasecmp(e, ".txt") || !strcasecmp(e, ".pdf") || !strcasecmp(e, ".cbz"));
+    return e && book_format_listable(book_format_of(name));
 }
 
 // 丢弃 n 字节，让流保持同步。/ Discard n bytes to keep the stream in sync.

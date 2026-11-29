@@ -16,13 +16,20 @@ TESTS=(
   run_ajie_games_host_test.sh
   run_ajie_info_host_test.sh
   run_ajie_library_host_test.sh
+  run_ajie_nvs_guard_host_test.sh
   run_ajie_lunar_host_test.sh
   run_ajie_overlay_host_test.sh
   run_ajie_stats_host_test.sh
   run_ajie_subs_host_test.sh
   run_ajie_update_host_test.sh
+  run_ajie_i18n_host_test.sh
   run_ajie_ui_fast_host_test.sh
   run_book_host_tests.sh
+  run_book_formats_host_test.sh
+  run_book_formats2_host_test.sh
+  run_book_lex_host_test.sh
+  run_book_open_cache_host_test.sh
+  run_book_layout_widow_host_test.sh
   run_display_host_test.sh
   run_weread_host_test.sh
   run_wifi_qr_host_test.sh
@@ -31,6 +38,8 @@ LOGDIR=${LOGDIR:-build/host-test-logs}
 mkdir -p "$LOGDIR"
 pass=0; fail=0; failed=()
 for t in "${TESTS[@]}"; do
+  # 环境变量 SKIP_TESTS（空格分隔的脚本名）里的测试跳过，并在汇总里标出。/ Tests named in SKIP_TESTS (space separated) are skipped and listed.
+  case " ${SKIP_TESTS:-} " in *" $t "*) printf 'SKIP  %s\n' "$t"; continue ;; esac
   if bash "tools/$t" >"$LOGDIR/$t.log" 2>&1; then
     printf 'PASS  %s\n' "$t"; pass=$((pass + 1))
   else

@@ -89,3 +89,8 @@ void ajie_update_cancel(void);
 /// 网页设置项：清单地址、立即检查。/ Web settings: manifest URL and "check now".
 void ajie_update_settings_items(cJSON* items);
 esp_err_t ajie_update_settings_apply(cJSON* root);
+
+/// 清单验签策略：true = 没有签名的清单一律拒绝；false（默认）= 无签名只警告（过渡期）。签名无效永远拒绝。
+/// Signature policy: true rejects unsigned manifests; false (default) only warns (transition). An invalid signature is always rejected.
+bool ajie_update_sig_required(void);
+void ajie_update_set_sig_required(bool on);

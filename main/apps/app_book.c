@@ -88,20 +88,24 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include "ajie_i18n.h"
 #include "ajie_book_search.h"
 #include "ajie_bookmarks.h"
 #include "ajie_common.h"
 #include "ajie_gloss.h"
 #include "ajie_reader_comic.h"
+#include "app_book_internal.h"
 #include "continuous_du.h"
 #include "ajie_reader_curl.h"
 #include "ajie_reader_more.h"
 #include "ajie_zhconv.h"
 #include "book_comic.h"
+#include "book_lex.h"
 #include "ajie_library.h"
 #include "ajie_highlights.h"
 #include "ajie_prefs.h"
 #include "ajie_kosync.h"
+#include "ajie_sync_cfg.h"
 #include "ajie_reader_extras.h"
 #include "ajie_reader_marks.h"
 #include "ajie_stats.h"
@@ -140,8 +144,6 @@
 #define BOOK_SHAKE_DUR 2
 #define BOOK_SIZE_SETTLE_MS 400
 #define BOOK_ANIM_BANDS 6            // 翻页动画竖带数 / Page-turn animation bands
-#define BOOK_IMG_SLOTS 3             // 正文插图缓存幅数 / Inline image cache slots
-#define BOOK_IMG_BYTES (1400u * 1024u)  // 插图缓存总字节上限 / Inline image cache byte budget
 
 // AJie：NOTES 书摘列表，FIND 全书搜索结果，INPUT 屏幕键盘（搜索词/批注）。
 // AJie: NOTES the highlights list, FIND full-book search results, INPUT the on-screen keyboard (query or note).
@@ -199,14 +201,14 @@ static bool s_direct_mode;
 void app_book_open_direct(const char* path);
 static char s_message[128], s_storage[128], s_path[BOOK_STORE_PATH_MAX], s_title[128];
 static char s_font_path[192];
-static char* s_text;
-static blk_t* s_blocks;
-static size_t s_block_count;
-static size_t s_text_len, s_chapter, s_page;
+char* s_text;
+blk_t* s_blocks;
+size_t s_block_count;
+size_t s_text_len, s_chapter, s_page;
 static bool s_image_open;
-static uint8_t* s_image_pixels;
+uint8_t* s_image_pixels;
 static uint16_t s_image_width, s_image_height;
-static size_t s_image_block = SIZE_MAX;
+size_t s_image_block = SIZE_MAX;
 static const char* s_image_error;
 static char s_image_origin[224];
 static uint32_t s_file_size;
@@ -231,8 +233,13 @@ static EpdRect s_du_area;
 static bool s_refine_armed, s_refined;
 static int64_t s_refine_ms;
 static SemaphoreHandle_t s_draw_lock, s_prep_done;
-static TaskHandle_t s_prep_task;
+TaskHandle_t s_prep_task;
 static uint8_t* s_next_fb;
+// 推屏前启动预渲染：冒烟测试里 60 次翻页出现过 1 次 epdiy 行缓冲欠载（E 级日志），默认关。/ Starting the preparation before the push: one epdiy line-buffer underrun (E log) appeared in 60 smoke-test turns, so it is off by default.
+#ifndef AJIE_PREP_EARLY
+#define AJIE_PREP_EARLY 0
+#endif
+static bool s_prep_early;  // 本次翻页已在推屏前启动下一页预渲染 / The next-page preparation was started before this turn's push
 static int s_next_page = -1, s_prep_page = -1;
 // A5：预渲染线程收到 s_prep_quit 后自己退出，退出前置 s_prep_exited。/ A5: the preparation task exits by itself on
 // s_prep_quit and sets s_prep_exited just before.
@@ -251,6 +258,13 @@ static char s_book_title[128];          // 书名（EPUB 书名或文件名）/ 
 static bool s_stats_open;               // 已向统计报告开书 / A stats session is open
 static int s_stats_pct;
 static bool s_sheet, s_end_card;        // 阅读设置面板 / 读完卡片 / Settings sheet / end-of-book card
+// 同步冲突提示复用读完卡片的状态（s_end_card 为真且 s_end_sync 为真）。/ The sync-conflict prompt reuses the end card state (s_end_card and s_end_sync).
+static bool s_end_sync;
+static size_t s_sync_ch;
+static uint16_t s_sync_permille;
+static int s_sync_pct;
+static char s_sync_dev[32], s_sync_when[24];
+static app_redraw_t sync_jump(app_ctx_t* ctx);
 static bool s_tz_edit;                  // 面板里的点击分区编辑卡（s_sheet 为真时代替面板）/ Tap-zone editor shown in place of the sheet (s_sheet true)
 static bool s_note_card;                // 注释（脚注）卡 / Footnote card
 static char s_note_text[400];
@@ -276,24 +290,17 @@ static bool s_shelf_scanned;            // 本次进页扫过书架（直开不�
 static bool s_direct_failed;            // 进页时直开失败，下一轮带原因回来源页 / Direct open failed on entry; return with the reason next tick
 static EpdRect s_layout_rect;           // 当前版面所用正文区 / Body rect of the current layout
 static bool s_in_restore;               // 内存不足后正在恢复原章节 / Restoring the previous chapter after running out of memory
-static int s_predecode_page = -1;       // 已预解码过下一页插图的页 / Page whose next-page images were predecoded
+int s_predecode_page = -1;       // 已预解码过下一页插图的页 / Page whose next-page images were predecoded
 // AJie 刷新改版：二值帧标记（说明见“阅读刷新与仿真翻页”小节）。/ AJie refresh revision: binary-frame flags (see the
 // "reader refresh and page curl" section).
-static bool s_draw_gray;                // 本次 draw_reader 画了插图（保留灰阶）/ This draw_reader drew an illustration (keep grays)
+bool s_draw_gray;                // 本次 draw_reader 画了插图（保留灰阶）/ This draw_reader drew an illustration (keep grays)
 static bool s_cur_gray, s_next_gray;    // 屏上页 / 预渲染页带插图 / The current / prepared page has illustrations
 static void frame_binarize(uint8_t* dst, const uint8_t* src);
 // 正文插图缓存：按块索引；只在主任务解码，预渲染缺图就不交付缓存帧。
 // Inline image cache keyed by block; decoded on the main task only; preparation with a missing image delivers no frame.
-typedef struct {
-    size_t block;
-    uint8_t* px;
-    uint16_t w, h;
-    bool failed;
-    uint32_t used;
-} img_slot_t;
-static img_slot_t s_img[BOOK_IMG_SLOTS];
-static uint32_t s_img_clock, s_img_draw_stamp;
-static bool s_prep_missing, s_image_borrowed;
+img_slot_t s_img[BOOK_IMG_SLOTS];
+uint32_t s_img_clock, s_img_draw_stamp;
+bool s_prep_missing, s_image_borrowed;
 // AJie 选词、划线、书摘、全书搜索的状态（说明见下方同名小节）。/ AJie selection, highlight, notes and search state (see the section below).
 typedef struct {
     char text[AJ_HL_TEXT];
@@ -308,6 +315,9 @@ static bool s_sel, s_sel_drag, s_sel_word, s_sel_top;
 static size_t s_sel_lo, s_sel_hi, s_sel_alo, s_sel_ahi;
 static int s_sel_mark = -1;            // 选区压着的已有划线 / Existing highlight under the selection
 static int s_sel_dict;                 // 0 不查 1 待查 2 查到 3 没查到 / 0 none 1 pending 2 found 3 not found
+static bool s_sel_vocab;               // 选中的词已在生词本 / The selected word is already in the vocabulary book
+static bool s_lex_ok;                  // 长按取词时词典已给出读音释义 / The lexicon gave a reading and meaning at the press
+static size_t s_lex_lo, s_lex_hi;      // 那个词的范围 / Its range
 static int64_t s_sel_draw_ms;
 static int s_flash_ch = -1;            // 搜索命中反白（到下次翻页）/ Search hit inverted until the next turn
 static size_t s_flash_lo, s_flash_hi, s_flash_page;
@@ -340,8 +350,8 @@ static void draw_control(uint8_t* fb, EpdRect rect, const char* label, int id) {
 }
 // A5：递归互斥量——free_book 等可以在已持锁的路径（拔卡回调）里再上锁。/ A5: recursive mutex, so free_book and friends
 // may lock again from paths that already hold it (the media-lost callback).
-static void lock_draw(void) { if (s_draw_lock) xSemaphoreTakeRecursive(s_draw_lock, portMAX_DELAY); }
-static void unlock_draw(void) { if (s_draw_lock) xSemaphoreGiveRecursive(s_draw_lock); }
+void lock_draw(void) { if (s_draw_lock) xSemaphoreTakeRecursive(s_draw_lock, portMAX_DELAY); }
+void unlock_draw(void) { if (s_draw_lock) xSemaphoreGiveRecursive(s_draw_lock); }
 /* ---- AJie 屏幕方向 / AJie orientation ----
  * s_rot：0 竖屏，1 顺时针 90°（epdiy 的 INVERTED_LANDSCAPE），2 倒置（PORTRAIT），3 逆时针 270°（LANDSCAPE）。
  * 只有正文、划线和简易页脚在旋转后的坐标里画；工具栏、面板、提示一律按竖屏画（转回竖着操作菜单）。
@@ -379,7 +389,7 @@ static EpdRect header_rect(void) {
     int m = aj_rx_margin_px();
     return (EpdRect){m, header_top(), UI_LOCK_WIDTH - 2 * m, 36};
 }
-static EpdRect body_rect(void) {
+EpdRect body_rect(void) {
     if (rotated()) {
         // 旋转后：整屏去掉页边和底部一行页脚。/ Rotated: the whole view minus margins and one footer line.
         const int m = aj_rx_margin_px();
@@ -405,12 +415,13 @@ static void apply_style(void) {
                               em > 0 ? BOOK_INDENT_ON : BOOK_INDENT_OFF,
                               (uint8_t)aj_more_vertical(), (uint8_t)(aj_more_gloss() && ajie_gloss_ready()),
                               (int8_t)aj_rx_track_px(), (uint8_t)aj_rx_justify(), (uint8_t)!aj_rx_kinsoku(), (uint8_t)aj_rx_hang(),
-                              (uint8_t)aj_rx_autospace(), (uint8_t)aj_rx_autofmt(), (uint8_t)(em > 0 ? em + 1 : 0)};
+                              (uint8_t)aj_rx_autospace(), (uint8_t)aj_rx_autofmt(), (uint8_t)(em > 0 ? em + 1 : 0),
+                              (uint8_t)!aj_rx_widow()};
     book_layout_set_style(&st);
 }
 // 内部 RAM 空闲/最大块与 PSRAM 空闲/最大块，供真机核对泄漏与碎片。
 // Internal free/largest and PSRAM free/largest, to check leaks and fragmentation on the device.
-static void log_heap(const char* where) {
+void log_heap(const char* where) {
     ESP_LOGI("book", "reader heap %s: internal free=%u largest=%u psram free=%u largest=%u", where,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
@@ -788,118 +799,6 @@ static app_redraw_t close_image(void) {
     return APP_REDRAW_PAGE;
 }
 
-/* ---- 正文插图缓存 / Inline image cache ---- */
-static void img_cache_clear(void) {
-    if (s_image_borrowed) { s_image_pixels = NULL; s_image_borrowed = false; s_image_block = SIZE_MAX; }
-    for (int i = 0; i < BOOK_IMG_SLOTS; ++i) { free(s_img[i].px); s_img[i] = (img_slot_t){.block = SIZE_MAX}; }
-    s_predecode_page = -1;
-}
-static img_slot_t* img_find(size_t block) {
-    for (int i = 0; i < BOOK_IMG_SLOTS; ++i) if (s_img[i].block == block && (s_img[i].px || s_img[i].failed)) return &s_img[i];
-    return NULL;
-}
-static size_t img_bytes(void) {
-    size_t n = 0;
-    for (int i = 0; i < BOOK_IMG_SLOTS; ++i) if (s_img[i].px) n += (size_t)s_img[i].w * s_img[i].h;
-    return n;
-}
-// 淘汰最久没用、且不在本次绘制里用过的一格；没得淘汰返回 NULL。
-// Evict the least recently used slot not used by the current draw; NULL when nothing can go.
-static img_slot_t* img_evict(void) {
-    img_slot_t* victim = NULL;
-    for (int i = 0; i < BOOK_IMG_SLOTS; ++i) {
-        img_slot_t* e = &s_img[i];
-        if ((!e->px && !e->failed) || e->used == s_img_draw_stamp) continue;
-        if (!victim || e->used < victim->used) victim = e;
-    }
-    if (victim) { free(victim->px); *victim = (img_slot_t){.block = SIZE_MAX}; }
-    return victim;
-}
-// 空格优先，否则淘汰一格。/ An empty slot first, otherwise evict one.
-static img_slot_t* img_take_slot(void) {
-    for (int i = 0; i < BOOK_IMG_SLOTS; ++i) if (!s_img[i].px && !s_img[i].failed) return &s_img[i];
-    return img_evict();
-}
-// 只在主任务调用：解码第 block 块插图进缓存；内存不足先腾空其他格重试一次。
-// Main task only: decode block's illustration into the cache; on out-of-memory free other slots and retry once.
-static img_slot_t* img_decode(size_t block) {
-    if (block >= s_block_count || !s_blocks[block].image_src) return NULL;
-    // 给新图留出预算（单幅最大约 648 KB）。/ Leave budget for the new image (at most about 648 KB).
-    while (img_bytes() > BOOK_IMG_BYTES / 2) if (!img_evict()) break;
-    img_slot_t* slot = img_take_slot();
-    if (!slot) return NULL;
-    int64_t started = esp_timer_get_time();
-    uint8_t* px = NULL; uint16_t w = 0, h = 0;
-    // 直接解到版心大小（JPEG 用 1/2·1/4·1/8 缩放），画的时候不再大幅缩放。
-    // Decode straight to the body size (JPEG uses 1/2, 1/4, 1/8 scaling) so drawing never scales much.
-    const EpdRect body = body_rect();
-    esp_err_t err = book_chapter_load_image_fit(s_chapter, s_blocks[block].image_src, (unsigned)body.width,
-                                                (unsigned)body.height, &px, &w, &h);
-    if (err == ESP_ERR_NO_MEM || err == ESP_ERR_NOT_SUPPORTED) {
-        // 解码器失败也可能是 PSRAM 碎片；腾出别的格再试。/ Decoder failures may be PSRAM fragmentation; free other slots and retry.
-        bool freed = false;
-        for (int i = 0; i < BOOK_IMG_SLOTS; ++i) if (&s_img[i] != slot && s_img[i].px) {
-            free(s_img[i].px); s_img[i] = (img_slot_t){.block = SIZE_MAX}; freed = true;
-        }
-        if (freed || err == ESP_ERR_NO_MEM)
-            err = book_chapter_load_image_fit(s_chapter, s_blocks[block].image_src, (unsigned)body.width,
-                                              (unsigned)body.height, &px, &w, &h);
-    }
-    *slot = (img_slot_t){.block = block, .px = err == ESP_OK ? px : NULL, .w = w, .h = h,
-                         .failed = err != ESP_OK, .used = s_img_draw_stamp};
-    if (err != ESP_OK) free(px);
-    ESP_LOGI(TAG, "inline image block=%u %ux%u err=%s ms=%lld", (unsigned)block, w, h, esp_err_to_name(err),
-             (long long)((esp_timer_get_time() - started) / 1000));
-    if (err != ESP_OK) log_heap("image fail");
-    return slot;
-}
-// 排版模块的尺寸回调：排到插图才读图头（主任务、持绘制锁）。/ Layout sizer: read the header only when pagination
-// reaches the illustration (main task, under the draw lock).
-static void size_inline_image(blk_t* block, void* user) {
-    (void)user;
-    int64_t t0 = esp_timer_get_time();
-    esp_err_t err = book_probe_image(block);
-    int64_t ms = (esp_timer_get_time() - t0) / 1000;
-    if ((err != ESP_OK && err != ESP_ERR_NOT_FOUND) || ms >= 20)
-        ESP_LOGI(TAG, "image probe %ux%u err=%s ms=%lld", block->image_width, block->image_height, esp_err_to_name(err), (long long)ms);
-}
-// 排版模块的画图回调；预渲染线程里缺图就记下，不解码。/ Layout drawer; in the preparation task a missing image is noted, not decoded.
-static bool draw_inline_image(uint8_t* fb, size_t block, EpdRect box, void* user) {
-    (void)user;
-    if (block >= s_block_count || !s_blocks[block].image_width || !s_blocks[block].image_height) return false;
-    img_slot_t* e = img_find(block);
-    if (!e) {
-        if (s_prep_task && xTaskGetCurrentTaskHandle() == s_prep_task) { s_prep_missing = true; return false; }
-        e = img_decode(block);
-    }
-    if (!e || !e->px) return false;
-    e->used = s_img_draw_stamp;
-    aj_rx_blit_image(fb, box, e->px, e->w, e->h);
-    s_draw_gray = true;
-    return true;
-}
-// 空闲时先把下一页的插图解好，翻过去就不用等。/ While idle, decode the next page's images so the turn does not wait.
-static bool predecode_next(void) {
-    if (!s_text || s_page + 1 >= book_layout_page_count() || s_predecode_page == (int)s_page) return false;
-    s_predecode_page = (int)s_page;
-    size_t blocks[BOOK_IMG_SLOTS];
-    bool any = false;
-    lock_draw();
-    size_t n = book_layout_page_images(s_page + 1, blocks, BOOK_IMG_SLOTS);
-    s_img_draw_stamp = ++s_img_clock;
-    // 当前页的图标记为在用，免得被下一页挤掉。/ Mark the current page's images in use so the next page cannot evict them.
-    size_t cur[BOOK_IMG_SLOTS];
-    size_t cn = book_layout_page_images(s_page, cur, BOOK_IMG_SLOTS);
-    for (size_t i = 0; i < cn && i < BOOK_IMG_SLOTS; ++i) { img_slot_t* e = img_find(cur[i]); if (e) e->used = s_img_draw_stamp; }
-    for (size_t i = 0; i < n && i < BOOK_IMG_SLOTS; ++i) {
-        if (blocks[i] >= s_block_count || !s_blocks[blocks[i]].image_width || img_find(blocks[i])) continue;
-        img_decode(blocks[i]);
-        any = true;
-    }
-    unlock_draw();
-    return any;
-}
-
 /* ---- 绘制与预渲染 / Drawing and preparation ---- */
 // 第 page 页在章内覆盖的字节区间（书签按页首偏移落在哪页来认）。
 // Byte span of a page in the chapter (a bookmark belongs to the page containing its offset).
@@ -1086,7 +985,10 @@ static void draw_reader_body(uint8_t* fb, size_t page, bool live) {
         if (live) {
             s_clock_min = clock_minute();
             if (s_sheet) { if (s_tz_edit) aj_rx_tz_draw(fb); else aj_rx_draw_sheet(fb); }
-            if (s_end_card) aj_rx_draw_end(fb, s_book_title, s_next_path[0] ? s_next_title : NULL, s_direct_mode);
+            if (s_end_card) {
+                if (s_end_sync) aj_rx_draw_sync(fb, s_book_title, s_sync_dev, s_sync_pct, s_sync_when, (int)percent(s_page));
+                else aj_rx_draw_end(fb, s_book_title, s_next_path[0] ? s_next_title : NULL, s_direct_mode);
+            }
             if (s_toast[0]) aj_rx_draw_toast(fb, s_toast);
         }
         if (s_toolbar) ui_draw_menu_handle(fb, false);
@@ -1132,7 +1034,10 @@ static void draw_reader_body(uint8_t* fb, size_t page, bool live) {
         if (overlay_live()) draw_marks_overlay(fb, page, true);
         if (s_note_card) aj_rx_draw_note(fb, s_note_text);
         if (s_sheet) { if (s_tz_edit) aj_rx_tz_draw(fb); else aj_rx_draw_sheet(fb); }
-        if (s_end_card) aj_rx_draw_end(fb, s_book_title, s_next_path[0] ? s_next_title : NULL, s_direct_mode);
+        if (s_end_card) {
+            if (s_end_sync) aj_rx_draw_sync(fb, s_book_title, s_sync_dev, s_sync_pct, s_sync_when, (int)percent(s_page));
+            else aj_rx_draw_end(fb, s_book_title, s_next_path[0] ? s_next_title : NULL, s_direct_mode);
+        }
         if (s_toast[0]) aj_rx_draw_toast(fb, s_toast);
     }
     if (s_toolbar) ui_draw_menu_handle(fb, false);
@@ -1159,10 +1064,56 @@ static void prep_task(void* arg) {
     s_prep_exited = true;
     vTaskDelete(NULL);
 }
+/* ---- AJie 后台排版 / AJie background layout ----
+ * 以前翻到已排版页的尽头才在主线程里同步排 2 页（约 0.5~1 s，期间按键和触摸都没反应）；主循环空闲时的 on_tick 排版也一次占住
+ * 绘制锁一整段。现在有一个低优先级线程在后台一页一页往前排，始终领先当前页 LAYOUT_LEAD 页；每排一页持锁一次，主线程等锁最多
+ * 一页的排版时间。遇到还没探测的插图或释义行，后台停下，由主线程的老路径处理；主线程的同步排版只在后台没跟上时兜底。
+ * Layout used to extend synchronously on the main task when a turn ran past the laid-out pages (about 0.5-1 s of dead
+ * input), and the idle tick extension held the draw lock for a whole stretch. A low-priority task now lays pages out
+ * ahead of the reader, always LAYOUT_LEAD pages ahead of the current page, taking the lock for one page at a time; the
+ * main task waits at most one page of layout. At an unprobed illustration or gloss rows it stops and the main task's old
+ * path takes over; the main task's synchronous layout is only a fallback when the background task falls behind. */
+#define LAYOUT_LEAD 10
+static TaskHandle_t s_lay_task;
+static volatile bool s_lay_quit, s_lay_exited;
+static void layout_task(void* arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(12));
+        if (s_lay_quit) break;
+        // 先不持锁粗看一眼，没活就接着睡。/ A cheap look without the lock first; sleep on when there is nothing to do.
+        if (s_view != READING || !s_text || s_comic || book_layout_complete() ||
+            book_layout_page_count() >= s_page + 1 + LAYOUT_LEAD)
+            continue;
+        lock_draw();
+        int r = 1;
+        if (!s_lay_quit && s_view == READING && s_text && !s_comic && !book_layout_complete() &&
+            book_layout_page_count() < s_page + 1 + LAYOUT_LEAD)
+            r = book_layout_extend_bg(1);
+        unlock_draw();
+        if (r <= 0) vTaskDelay(pdMS_TO_TICKS(r < 0 ? 500 : 150));  // 需要主线程 / 出错：缓一缓 / needs the main task or failed: back off
+        else taskYIELD();
+    }
+    s_lay_exited = true;
+    vTaskDelete(NULL);
+}
+static void layout_task_stop(void) {
+    if (!s_lay_task) return;
+    s_lay_quit = true;
+    for (int i = 0; i < 300 && !s_lay_exited; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+    if (!s_lay_exited) ESP_LOGE(TAG, "book_layout task did not exit");
+    s_lay_task = NULL;
+}
+static void layout_task_start(void) {
+    if (s_lay_task) return;
+    s_lay_quit = s_lay_exited = false;
+    if (xTaskCreatePinnedToCore(layout_task, "book_layout", 5 * 1024, NULL, 2, &s_lay_task, 1) != pdPASS) s_lay_task = NULL;
+}
 // A5：让预渲染线程安全退出并等它结束（最多约 3 秒）。持锁确认它没在画，再通知退出。
 // A5: stop the preparation task safely and wait for it (about 3 s at most). Taking the lock proves it is not
 // drawing; then ask it to quit.
 static void prep_stop(void) {
+    layout_task_stop();
     if (!s_prep_task) return;
     lock_draw();
     s_prep_quit = true;
@@ -1175,6 +1126,7 @@ static void prep_stop(void) {
 }
 static void ensure_prep(void) {
     if (!s_draw_lock) s_draw_lock = xSemaphoreCreateRecursiveMutex();
+    if (s_draw_lock) layout_task_start();
     if (!s_prep_done) s_prep_done = xSemaphoreCreateBinary();
     if (!s_next_fb) s_next_fb = heap_caps_aligned_alloc(16, fb_bytes(), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_prep_task && s_draw_lock && s_prep_done && s_next_fb) {
@@ -1748,6 +1700,14 @@ static enum EpdDrawError turn_present(app_ctx_t* ctx) {
     } else {
         // 没有动画时 ctx->fb 就是真页（paint_reading 已画好）。/ Without animation ctx->fb is already the true page.
         if (s_curl_on) memcpy(ctx->fb, s_next_fb, n);
+        // 推屏要约 0.47 s，主核在这期间只是在等；next 帧缓冲此刻已空闲，先让预渲染线程在另一核上画“下一页”，
+        // 推完时它多半已经画好，翻页后不再原地等 ~180 ms（以前是推完才启动再等它）。预渲染要切 epdiy 旋转时不能与推屏并行。
+        // The push takes ~0.47 s and the main core only waits; the next-frame buffer is free now, so let the preparation
+        // task draw the next page on the other core meanwhile. It is usually done when the push ends, so the turn no longer
+        // waits ~180 ms in place (it used to start after the push and then wait). Not with an epdiy rotation switch.
+#if AJIE_PREP_EARLY
+        if (!s_curl_on && !prep_rotates()) s_prep_early = kick_prep();
+#endif
         err = land(ctx, 0, UI_LOCK_WIDTH, false);
         ESP_LOGI(TAG, "reader time turn mode=%s rapid=%d gap=%lld turn=%lld land=%lld visible=%lld ms", refresh_label(),
                  rapid, (long long)(gap_us == INT64_MAX ? -1 : gap_us / 1000),
@@ -1957,8 +1917,10 @@ static bool present(app_ctx_t* ctx, app_redraw_t redraw) {
     if (turn) {
         drawn = esp_timer_get_time();
         err = turn_present(ctx);
-        // 新页上屏后再预备下一页（预渲染要用这块缓冲）。/ Prepare the next page only after this one is up (it reuses the buffer).
-        prep = kick_prep();
+        // 新页上屏后再预备下一页（预渲染要用这块缓冲）；无动画的翻页已在推屏前启动过。
+        // Prepare the next page only after this one is up (it reuses the buffer); a turn without animation already started it before the push.
+        prep = s_prep_early ? true : kick_prep();
+        s_prep_early = false;
     } else if (first) {
         prep = kick_prep();
         if (prep && prep_rotates()) { xSemaphoreTake(s_prep_done, portMAX_DELAY); prep = false; }
@@ -2127,6 +2089,7 @@ static const char* book_error_message(esp_err_t err) {
     if (err == ESP_ERR_NO_MEM) return "解析失败：内存不足，请稍后重试";
     if (err == ESP_ERR_INVALID_RESPONSE) return "文件不完整或已损坏，请重新下载后再传";
     if (err == ESP_ERR_INVALID_SIZE) return "书里有超大章节或资源，暂时打不开";
+    if (err == ESP_ERR_NOT_ALLOWED) return "该书有 DRM，无法打开";
     if (err == ESP_ERR_NOT_SUPPORTED) return "文件格式、压缩或加密暂不支持";
     if (err == ESP_ERR_NOT_FOUND) return "书籍或章节缺失，请检查文件和卡";
     return "解析失败：文件异常，请重新传入";
@@ -2371,7 +2334,9 @@ static bool open_book(app_ctx_t* ctx, const char* path) {
         copy_text(s_message, sizeof(s_message), "文件已删除，进度清理失败，请重试");
         return false;
     }
-    if (book_comic_path(path)) return open_comic(ctx, path);
+    // 文字型 PDF 走文字阅读器（probe 成功会保持打开，book_open 复用）；扫描版/漫画 PDF 仍走图片阅读。
+    // A text PDF goes to the text reader (a successful probe stays open and book_open reuses it); scanned/comic PDFs keep the picture reader.
+    if (book_comic_path(path) && !book_pdf_text_probe(path)) return open_comic(ctx, path);
     struct stat st;
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || (uint64_t)st.st_size > UINT32_MAX) {
         copy_text(s_message, sizeof(s_message), "无法读取文件，请检查存储卡");
@@ -2431,6 +2396,7 @@ static bool open_book(app_ctx_t* ctx, const char* path) {
     s_px = resume ? p.px : app_settings_book_px();
     if (s_px < BOOK_PX_MIN || s_px > BOOK_PX_MAX) s_px = 48;
     // 生词释义开着就先装词书（只装一次，约一两秒）。/ With glosses on, load the word books first (once, a second or two).
+    const int64_t t_gloss0 = esp_timer_get_time();
     if (aj_more_gloss() && !ajie_gloss_ready()) {
         loading_detail(ctx, "正在载入词书…", "生词释义用背单词的六级/考研等词书");
         lock_draw(); ajie_gloss_load(); unlock_draw();
@@ -2438,7 +2404,9 @@ static bool open_book(app_ctx_t* ctx, const char* path) {
     apply_style();
     size_t chapter = resume && p.chapter < book_chapter_count() ? p.chapter : 0;
     s_quiet_load = true;
+    const int64_t t_load0 = esp_timer_get_time();
     bool loaded = load_chapter(ctx, chapter, resume && p.chapter == chapter ? p.byte_off : 0, false);
+    const int64_t t_load1 = esp_timer_get_time();
     s_quiet_load = false;
     if (!loaded) {
         free_book();
@@ -2469,10 +2437,18 @@ static bool open_book(app_ctx_t* ctx, const char* path) {
     // 从书架/首页进来时短暂提示上次读到哪一页。/ A short hint of the page you left off at when coming in from the shelf or home.
     if (resume && (s_page > 0 || s_chapter > 0)) {
         char hint[48];
-        snprintf(hint, sizeof(hint), "上次读到 第 %u 页", (unsigned)(s_page + 1));
+        snprintf(hint, sizeof(hint), aj_tr("上次读到 第 %u 页"), (unsigned)(s_page + 1));
         set_toast(ctx, hint);
         s_toast_until_ms = ctx->now_ms + 1500;
     }
+    // 开书耗时汇总（tools/open_time_report.py 读这一行）：source=解析/建索引，gloss=词书，layout=首章解码+排版+首屏，
+    // meta=存进度/标题/书签/统计，total=点书到可以画首页。
+    // Open-time summary (read by tools/open_time_report.py): source=parse/index, gloss=word books, layout=first chapter
+    // decode+layout+first page, meta=progress/title/bookmarks/stats, total=tap to ready-to-paint.
+    ESP_LOGI(TAG, "reader time open summary kind=%d chapters=%u pages=%u source=%lld gloss=%lld layout=%lld meta=%lld total=%lld ms",
+             book_kind(), (unsigned)book_chapter_count(), (unsigned)book_layout_page_count(), (long long)source_ms,
+             (long long)((t_load0 - t_gloss0) / 1000), (long long)((t_load1 - t_load0) / 1000),
+             (long long)((esp_timer_get_time() - t_load1) / 1000), (long long)((esp_timer_get_time() - s_open_t0_us) / 1000));
     ESP_LOGI(TAG, "opened kind=%d chapters=%u pages=%u px=%d source=%lld chapter=%lld ms", book_kind(), (unsigned)book_chapter_count(), (unsigned)book_layout_page_count(), s_px,
              (long long)source_ms, (long long)((esp_timer_get_time() - open_started) / 1000 - source_ms));
     return true;
@@ -2565,8 +2541,7 @@ static void scan_shelf(app_ctx_t* ctx) {
             const char* ext = strrchr(ent->d_name, '.');
             // AJie：图片书 .cbz/.pdf 与含图片的子目录也上架。/ AJie: picture books (.cbz/.pdf, image folders) too.
             const bool dir_entry = ent->d_type == DT_DIR && ent->d_name[0] != '.';
-            if (!dir_entry && (!ext || (strcasecmp(ext, ".txt") && strcasecmp(ext, ".epub") &&
-                                        strcasecmp(ext, ".cbz") && strcasecmp(ext, ".pdf")))) continue;
+            if (!dir_entry && (!ext || !book_format_listable(book_format_of(ent->d_name)))) continue;
             shelf_entry_t candidate = {0};
             shelf_entry_t* item = &candidate;
             int len = snprintf(item->path, sizeof(item->path), "%s/%s", roots[i].path, ent->d_name);
@@ -2724,6 +2699,7 @@ static app_redraw_t show_end_card(app_ctx_t* ctx) {
     s_auto_step = 0;
     s_toolbar = s_sheet = false;
     s_end_card = true;
+    s_end_sync = false;
     s_toast[0] = 0;
     // 末页 percent() 已是 100；立刻落盘，统计关书时也按 100 报。/ percent() is 100 on the last page; save now and report 100 at close.
     save_progress();
@@ -2879,6 +2855,47 @@ static bool sel_single_word(void) {
     for (size_t i = s_sel_lo; i < s_sel_hi; ++i) if (!word_byte(i)) return false;
     return true;
 }
+// 选区是一小段中日文（不含标点和换行），值得去成语库/日语词书里精确查一次。
+// A short CJK selection (no punctuation or newlines) worth one exact lookup in the idiom file / Japanese books.
+static size_t ctx_window(size_t off, size_t plo, size_t phi, size_t* base);
+static bool sel_cjk_candidate(void) {
+    if (s_sel_word || s_sel_hi <= s_sel_lo || s_sel_hi - s_sel_lo > 24) return false;
+    for (size_t i = s_sel_lo; i < s_sel_hi; i = u8_next(i)) {
+        if ((unsigned char)s_text[i] < 0x80 || !han_char(i)) return false;
+    }
+    // 四字（成语）或日文上下文才值得查；普通中文两字没有词库，不弹“查词中”。
+    // Only four characters (an idiom) or Japanese context are worth a lookup; ordinary Chinese pairs have no lexicon.
+    if (s_sel_hi - s_sel_lo == 12) return true;
+    size_t base = 0, len = ctx_window(s_sel_lo, book_layout_page_start_offset(s_page), s_text_len, &base);
+    return book_lex_has_kana(s_text + base, len);
+}
+// 页内一小段上下文（给取词用）。/ A short window of the page text for word picking.
+static size_t ctx_window(size_t off, size_t plo, size_t phi, size_t* base) {
+    size_t a = off > plo + 30 ? off - 30 : plo;
+    while (a < off && ((unsigned char)s_text[a] & 0xc0) == 0x80) ++a;
+    size_t b = off + 48 < phi ? off + 48 : phi;
+    while (b > off && b < phi && ((unsigned char)s_text[b] & 0xc0) == 0x80) --b;
+    *base = a;
+    return b - a;
+}
+// 中日文长按取词：成语库 / 日语词书的最长词，否则日文字种连续段；中文没命中返回 false（按默认两字）。
+// CJK long-press picking: the longest idiom / Japanese-book word, else a Japanese script run; false for unmatched
+// Chinese (the caller keeps the two-character default).
+static bool cjk_pick(size_t off, size_t plo, size_t phi, size_t* lo, size_t* hi) {
+    s_lex_ok = false;
+    size_t base = 0, len = ctx_window(off, plo, phi, &base);
+    size_t l = 0, h = 0;
+    if (book_lex_find(s_text + base, len, off - base, &l, &h, s_selb->phon, sizeof(s_selb->phon), s_selb->mean, sizeof(s_selb->mean))) {
+        *lo = base + l; *hi = base + h;
+        s_lex_ok = true; s_lex_lo = *lo; s_lex_hi = *hi;
+        return true;
+    }
+    if (book_lex_script_run(s_text + base, len, off - base, &l, &h)) {
+        *lo = base + l; *hi = base + h;
+        return true;
+    }
+    return false;
+}
 typedef struct { int top, count; EpdRect last; int baseline, px; } span_acc_t;
 static void span_first(EpdRect span, int baseline, int px, void* user) {
     span_acc_t* a = user;
@@ -2919,7 +2936,7 @@ static void draw_marks_overlay(uint8_t* fb, size_t page, bool live) {
                 .text = s_selb->text, .phon = s_sel_dict == 2 ? s_selb->phon : NULL,
                 .mean = s_sel_dict == 2 ? s_selb->mean : s_selb->ctx, .info = s_selb->info,
                 .note = s_sel_mark >= 0 ? ajie_hl_at(s_sel_mark)->note : NULL,
-                .marked = s_sel_mark >= 0, .word = s_sel_word, .top = s_sel_top,
+                .marked = s_sel_mark >= 0, .word = s_sel_word, .top = s_sel_top, .in_vocab = s_sel_vocab,
             };
             aj_rm_draw_card(fb, &c);
         }
@@ -2940,10 +2957,17 @@ static void sel_changed(void) {
     sel_sentence(s_selb->ctx, sizeof(s_selb->ctx));
     s_selb->info[0] = 0;
     s_sel_dict = 0;
+    s_sel_vocab = s_selb->text[0] && ajie_vocab_has(s_selb->text);
     if (sel_single_word()) {
         s_sel_dict = 1;
         copy_text(s_selb->info, sizeof(s_selb->info), "查词中…");
+    } else if (s_lex_ok && s_sel_lo == s_lex_lo && s_sel_hi == s_lex_hi) {
+        s_sel_dict = 2;  // 长按时词典已经给出读音和释义 / The lexicon already gave the reading and meaning at the press
+    } else if (sel_cjk_candidate()) {
+        s_sel_dict = 1;
+        copy_text(s_selb->info, sizeof(s_selb->info), "查词中…");
     } else if (s_sel_mark >= 0) copy_text(s_selb->info, sizeof(s_selb->info), "这段已划线");
+    if (s_sel_vocab && !s_selb->info[0]) copy_text(s_selb->info, sizeof(s_selb->info), "已在生词本");
 }
 static app_redraw_t sel_paint(app_ctx_t* ctx, enum EpdDrawMode mode) {
     invalidate_prep();
@@ -2954,6 +2978,7 @@ static void sel_close(void) {
     s_sel = s_sel_drag = false;
     s_sel_dict = 0;
     s_sel_mark = -1;
+    s_sel_vocab = s_lex_ok = false;
 }
 // 长按正文：选中手指下的词并进入拖动扩选；没打到字返回 false。/ Long press: select the word under the finger and
 // start drag-extending; false when no text was hit.
@@ -2969,9 +2994,11 @@ static bool sel_begin(app_ctx_t* ctx, int x, int y) {
     size_t lo = off, hi = u8_next(off);
     if (word_byte(off)) word_bounds(off, plo, phi, &lo, &hi);
     else if (han_char(off)) {
-        // 中文先取两字，拖动或“多一字”再加。/ Chinese starts with two characters; drag or "one more" adds.
-        if (hi < phi && han_char(hi)) hi = u8_next(hi);
-    }
+        // 成语 / 日语词书里的最长词；日文按字种连续段；其余中文先取两字，拖动或“多一字”再加。
+        // The longest idiom / Japanese-book word; Japanese by script run; other Chinese starts with two characters,
+        // and drag or "one more" adds.
+        if (!cjk_pick(off, plo, phi, &lo, &hi) && hi < phi && han_char(hi)) hi = u8_next(hi);
+    } else s_lex_ok = false;
     s_sel_lo = s_sel_alo = lo;
     s_sel_hi = s_sel_ahi = hi;
     s_sel = true;
@@ -3061,7 +3088,9 @@ static void sel_sentence(char* out, size_t cap) {
     char* t = tmp;
     while (*t == ' ') ++t;
     char full[480];
-    snprintf(full, sizeof(full), "%s ——《%s》", t, s_book_title);
+    if (book_chapter_count() > 1) snprintf(full, sizeof(full), "%s ——《%s》第%u章第%u页", t, s_book_title,
+                                           (unsigned)s_chapter + 1, (unsigned)s_page + 1);
+    else snprintf(full, sizeof(full), "%s ——《%s》第%u页", t, s_book_title, (unsigned)s_page + 1);
     copy_text(out, cap, full);  // 按字符边界截断 / Cut on a character boundary
 }
 static app_redraw_t sel_card_refresh(app_ctx_t* ctx) {
@@ -3077,7 +3106,19 @@ static app_redraw_t sel_card_refresh(app_ctx_t* ctx) {
 static app_redraw_t sel_lookup_tick(app_ctx_t* ctx) {
     int64_t t0 = esp_timer_get_time();
     bool has_dict = false;
-    bool found = ajie_dict_lookup(s_selb->text, s_selb->phon, sizeof(s_selb->phon), s_selb->mean, sizeof(s_selb->mean), &has_dict);
+    bool found;
+    if (!s_sel_word && (unsigned char)s_selb->text[0] >= 0x80) {
+        // 中日文：成语库 / 日语词书精确查。/ CJK: exact lookup in the idiom file / Japanese books.
+        size_t base = 0, clen = ctx_window(s_sel_lo, book_layout_page_start_offset(s_page), s_text_len, &base);
+        found = book_lex_lookup(s_selb->text, book_lex_has_kana(s_text + base, clen), s_selb->phon, sizeof(s_selb->phon),
+                                s_selb->mean, sizeof(s_selb->mean));
+        has_dict = true;
+        s_sel_dict = found ? 2 : 3;
+        copy_text(s_selb->info, sizeof(s_selb->info), found ? "" : "词典里没有这个词（可查成语、日语词书），可记进生词本");
+        if (s_sel_vocab && !s_selb->info[0]) copy_text(s_selb->info, sizeof(s_selb->info), "已在生词本");
+        return sel_card_refresh(ctx);
+    }
+    found = ajie_dict_lookup(s_selb->text, s_selb->phon, sizeof(s_selb->phon), s_selb->mean, sizeof(s_selb->mean), &has_dict);
     s_sel_dict = found ? 2 : 3;
     copy_text(s_selb->info, sizeof(s_selb->info), found ? (s_sel_mark >= 0 ? "这段已划线" : "") :
               has_dict ? "本地词书里没有这个词，可以先记进生词本" : "卡上没有词书（背单词里下载），只记词不查义");
@@ -3121,6 +3162,7 @@ static app_redraw_t sel_action(app_ctx_t* ctx, int item) {
         case AJ_RM_C_VOCAB: {
             esp_err_t err = ajie_vocab_add(s_selb->text, s_sel_dict == 2 ? s_selb->phon : "",
                                            s_sel_dict == 2 ? s_selb->mean : "", s_selb->ctx);
+            if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) s_sel_vocab = true;
             copy_text(s_selb->info, sizeof(s_selb->info), err == ESP_OK ? "已加入生词本，可在背单词里学" :
                       err == ESP_ERR_INVALID_STATE ? "生词本里已经有这个词" : "写入失败，请检查 TF 卡");
             return sel_card_refresh(ctx);
@@ -3310,10 +3352,14 @@ static app_redraw_t turn_page_by(app_ctx_t* ctx, int dir, bool user) {
     }
     const size_t chapter_before = s_chapter;
     if (dir > 0 && s_page + 1 >= book_layout_page_count() && !book_layout_complete()) {
+        const int64_t pt0 = esp_timer_get_time();
         lock_draw();
+        const int64_t pt1 = esp_timer_get_time();
         invalidate_prep();
         bool ok = book_layout_extend(2);
         unlock_draw();
+        ESP_LOGI(TAG, "reader time sync extend in turn: lock wait %lld ms, layout %lld ms", (long long)((pt1 - pt0) / 1000),
+                 (long long)((esp_timer_get_time() - pt1) / 1000));
         if (!ok) {
             free_book(); s_view = SHELF; ctx->leaf = 0;
             copy_text(s_message, sizeof(s_message), "排版失败：内存不足或章节过长");
@@ -3323,8 +3369,11 @@ static app_redraw_t turn_page_by(app_ctx_t* ctx, int dir, bool user) {
     bool changed = true;
     if (dir > 0 && s_page + 1 < book_layout_page_count()) ++s_page;
     else if (dir < 0 && s_page) --s_page;
-    else if (dir > 0 && s_chapter + 1 < book_chapter_count()) { save_progress(); changed = load_chapter(ctx, s_chapter + 1, 0, false); }
-    else if (dir < 0 && s_chapter) { save_progress(); changed = load_chapter(ctx, s_chapter - 1, 0, true); }
+    // 翻页换章：典型章节 30~90 ms 就排完，不再先推一次“正在加载和排版…”提示（那一推要 ~70 ms 且让屏幕多闪一下）。
+    // A chapter change by turning: typical chapters lay out in 30-90 ms, so skip the "loading and laying out" hint push
+    // (about 70 ms and an extra flash); a slow chapter just takes a moment.
+    else if (dir > 0 && s_chapter + 1 < book_chapter_count()) { save_progress(); const bool q = s_quiet_load; s_quiet_load = true; changed = load_chapter(ctx, s_chapter + 1, 0, false); s_quiet_load = q; }
+    else if (dir < 0 && s_chapter) { save_progress(); const bool q = s_quiet_load; s_quiet_load = true; changed = load_chapter(ctx, s_chapter - 1, 0, true); s_quiet_load = q; }
     else if (dir > 0 && book_layout_complete()) return show_end_card(ctx);
     else return APP_REDRAW_NONE;
     if (!changed) { s_view = s_text ? TOC : SHELF; ctx->leaf = s_text ? s_chapter / BOOK_TOC_ROWS : 0; return APP_REDRAW_PAGE; }
@@ -3769,6 +3818,12 @@ static app_redraw_t action_at(app_ctx_t* ctx, uint16_t x, uint16_t y) {
     if (s_view == READING) {
         if (s_image_open) return close_image();
         if (s_note_card) { s_note_card = false; invalidate_prep(); return overlay_paint(ctx, false, "note close"); }
+        if (s_end_card && s_end_sync) {
+            int item = aj_rx_end_hit(x, y, false, NULL);
+            if (item == AJ_RX_E_SHELF) return sync_jump(ctx);
+            if (item == AJ_RX_E_STAY || item == -2) { s_end_card = s_end_sync = false; return APP_REDRAW_PAGE; }
+            return APP_REDRAW_NONE;
+        }
         if (s_end_card) {
             int item = aj_rx_end_hit(x, y, s_next_path[0] != 0, NULL);
             if (item == AJ_RX_E_NEXT) return open_next(ctx);
@@ -4120,7 +4175,7 @@ static int control_at(app_ctx_t* ctx, uint16_t x, uint16_t y, EpdRect* rect) {
         return -1;
     }
     if (s_view == READING) {
-        if (s_end_card) { int i = aj_rx_end_hit(x, y, s_next_path[0] != 0, rect); return i >= 0 ? 900 + i : -1; }
+        if (s_end_card) { int i = aj_rx_end_hit(x, y, !s_end_sync && s_next_path[0] != 0, rect); return i >= 0 ? 900 + i : -1; }
         if (s_sheet) { int i = aj_rx_sheet_hit(x, y, rect); return i >= 0 ? 800 + i : -1; }
         if (s_toolbar) {
             int i = aj_rx_toolbar_hit(x, y, rect);
@@ -4366,6 +4421,12 @@ static app_redraw_t on_key(app_ctx_t* ctx, int key) {
         return APP_REDRAW_PAGE;
     }
     if (s_view == FIND && key == UI_KEY_2) { ajie_find_cancel(); s_view = READING; invalidate_prep(); return APP_REDRAW_PAGE; }
+    if (s_view == READING && s_end_card && s_end_sync) {
+        // 同步冲突卡：KEY1 留在这里，KEY3（或 KEY2）跳转。/ Sync card: KEY1 stay, KEY3 (or KEY2) jump.
+        if (key == UI_KEY_1) { s_end_card = s_end_sync = false; return APP_REDRAW_PAGE; }
+        if (key == UI_KEY_2 || key == UI_KEY_3) return sync_jump(ctx);
+        return APP_REDRAW_NONE;
+    }
     if (s_view == READING && s_end_card) {
         // 读完卡片：KEY1 留在这里，KEY2 回书架，KEY3 下一本。/ End card: KEY1 stay, KEY2 shelf, KEY3 next book.
         if (key == UI_KEY_1) { s_end_card = false; return APP_REDRAW_PAGE; }
@@ -4429,21 +4490,59 @@ static app_redraw_t on_key_long(app_ctx_t* ctx, int key) {
     ctx->request_menu = true;
     return APP_REDRAW_NONE;
 }
-// 别的设备读得更靠后：直接跳过去并提示（KOReader 同步）。/ Another device is further along: jump there and say so (KOReader sync).
+// 跳到同步冲突卡里记下的位置。/ Jump to the position recorded for the sync-conflict card.
+static app_redraw_t sync_jump(app_ctx_t* ctx) {
+    s_end_card = s_end_sync = false;
+    save_progress();
+    if (!load_chapter(ctx, s_sync_ch, 0, false)) return APP_REDRAW_PAGE;
+    s_page = book_layout_page_for_offset((uint64_t)s_text_len * s_sync_permille / 1000);
+    save_progress();
+    char msg[80];
+    snprintf(msg, sizeof(msg), "已跳到 %.24s 的进度 %d%%", s_sync_dev[0] ? s_sync_dev : "其他设备", s_sync_pct);
+    set_toast(ctx, msg);
+    return APP_REDRAW_PAGE;
+}
+// 同步：“最新位置赢”。远端记录不是本机写的，说明别的设备在本机最后一次上传之后又读过；本机还有没传出去的进度（离线）就算本机更新。
+// 设置里可选：询问（默认，弹卡片）/ 自动跳转（只在远端更靠后时自动，更靠前仍然询问）/ 忽略。
+// Sync, "newest position wins": a remote record not written by this device means another device read after this device's
+// last upload; progress still queued locally (offline) counts as newer here. The setting picks: ask (default, a card),
+// jump automatically (only when the remote is further along; an earlier remote still asks) or ignore.
 static bool apply_remote_progress(app_ctx_t* ctx) {
     aj_kosync_remote_t r;
     if (!s_text || !s_path[0] || !ajie_kosync_take_remote(s_path, &r) || r.ours) return false;
-    if (r.pct <= (int)percent(s_page) + 1) return false;
+    const int mode = ajie_kosync_conflict_mode();
+    if (mode == 2 || ajie_kosync_pending_count() > 0) return false;
+    const int local = (int)percent(s_page);
+    if (r.pct >= local - 1 && r.pct <= local + 1) return false;
     size_t ch = 0;
     uint16_t permille = 0;
     if (!ajie_kosync_locate(r.pct, &ch, &permille)) return false;
-    save_progress();
-    if (!load_chapter(ctx, ch, 0, false)) return false;
-    s_page = book_layout_page_for_offset((uint64_t)s_text_len * permille / 1000);
-    save_progress();
-    char msg[80];
-    snprintf(msg, sizeof(msg), "已同步到 %.24s 的进度 %d%%", r.device[0] ? r.device : "其他设备", r.pct);
-    set_toast(ctx, msg);
+    s_sync_ch = ch;
+    s_sync_permille = permille;
+    s_sync_pct = r.pct;
+    copy_text(s_sync_dev, sizeof(s_sync_dev), r.device[0] ? r.device : "其他设备");
+    s_sync_when[0] = 0;
+    if (r.timestamp > 1700000000) {
+        const time_t t = (time_t)r.timestamp + (time_t)ajie_prefs_tz_offset_min() * 60;
+        struct tm tmv;
+        if (gmtime_r(&t, &tmv)) snprintf(s_sync_when, sizeof(s_sync_when), "%02d-%02d %02d:%02d", tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min);
+    }
+    if (mode == 1 && r.pct > local + 1) {
+        save_progress();
+        if (!load_chapter(ctx, ch, 0, false)) return false;
+        s_page = book_layout_page_for_offset((uint64_t)s_text_len * permille / 1000);
+        save_progress();
+        char msg[80];
+        snprintf(msg, sizeof(msg), "已同步到 %.24s 的进度 %d%%", s_sync_dev, r.pct);
+        set_toast(ctx, msg);
+        return true;
+    }
+    s_auto_step = 0;
+    s_toolbar = s_sheet = false;
+    s_end_card = true;
+    s_end_sync = true;
+    s_toast[0] = 0;
+    invalidate_prep();
     return true;
 }
 
@@ -4627,12 +4726,19 @@ static app_redraw_t on_tick(app_ctx_t* ctx) {
             return APP_REDRAW_AREA;
         }
     }
+    // 后台排版线程在跑时，这里只兜底：当前页已经快要追上排版尽头（后台没跟上，或停在插图上）才同步排。
+    // With the background layout task alive this is only a fallback: sync only when the reader is nearly at the end of the laid-out pages.
     if (s_view == READING && !s_image_open && s_text && !book_layout_complete() &&
+        (!s_lay_task || s_page + 3 >= book_layout_page_count()) &&
         !s_toolbar && !(ctx->touch && ctx->touch->touched)) {
+        const int64_t pt0 = esp_timer_get_time();
         lock_draw();
+        const int64_t pt1 = esp_timer_get_time();
         invalidate_prep();
         bool ok = book_layout_extend(2);
         unlock_draw();
+        ESP_LOGI(TAG, "reader time tick extend: lock wait %lld ms, layout %lld ms", (long long)((pt1 - pt0) / 1000),
+                 (long long)((esp_timer_get_time() - pt1) / 1000));
         if (!ok) {
             free_book(); s_view = SHELF; ctx->leaf = 0;
             copy_text(s_message, sizeof(s_message), "排版失败：内存不足或章节过长");
@@ -4683,6 +4789,18 @@ const app_desc_t app_book = {
     .on_tick = on_tick, .area_hint = area_hint,
     .wants_power_clicks = power_clicks_wanted, .on_power_click = on_power_click,
 };
+
+// AJie 调试控制台用：一行阅读器状态（页码、章、总页、工具栏）。只读几个简单变量，不加锁，仅供调试输出。
+// For the AJie debug console: one line of reader state. Reads a few plain variables without locking; debug output only.
+void app_book_debug_state(char* out, size_t n) {
+    if (!out || !n) return;
+    if (s_view == READING && (s_text || s_comic)) {
+        snprintf(out, n, "reader=1 rchapter=%u rpage=%u rtotal=%u toolbar=%d comic=%d path=\"%.80s\"", (unsigned)s_chapter,
+                 (unsigned)s_page + 1, s_comic ? 0u : (unsigned)book_layout_page_count(), s_toolbar ? 1 : 0, s_comic ? 1 : 0, s_path);
+    } else {
+        snprintf(out, n, "reader=0 view=%d", (int)s_view);
+    }
+}
 
 void app_book_open_direct(const char* path) {
     copy_text(s_direct_path, sizeof(s_direct_path), path ? path : "");

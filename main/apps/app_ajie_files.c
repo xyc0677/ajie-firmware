@@ -25,6 +25,7 @@
 #include "ajie_ui.h"
 #include "display.h"
 #include "app.h"
+#include "book_formats.h"
 #include "book_image.h"
 #include "book_store.h"
 #include "esp_heap_caps.h"
@@ -77,7 +78,7 @@ static const char* ext_of(const char* n) {
 
 static kind_t kind_of(const char* n) {
     const char* e = ext_of(n);
-    if (!strcasecmp(e, ".epub") || !strcasecmp(e, ".txt")) return K_BOOK;
+    if (book_ext_text_book(n)) return K_BOOK;
     if (!strcasecmp(e, ".jpg") || !strcasecmp(e, ".jpeg") || !strcasecmp(e, ".png")) return K_IMAGE;
     if (!strcasecmp(e, ".ttf")) return K_FONT;
     return K_OTHER;

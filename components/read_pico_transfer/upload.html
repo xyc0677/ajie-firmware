@@ -211,7 +211,7 @@ details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summar
 <i class="big i-up"></i><div class="dt">拖入或选择图书</div><div id="bookHint" class="dd">TXT / EPUB / 词书 TSV · 可多选</div>
 <button id="send" type="button" class="btn">选择图书</button> <button id="sendDir" type="button" class="btn ghost">选择文件夹</button>
 <input id="dirFiles" aria-label="选择文件夹" type="file" webkitdirectory multiple hidden>
-<input id="files" aria-label="选择图书" type="file" accept=".txt,.epub,.tsv" multiple hidden>
+<input id="files" aria-label="选择图书" type="file" accept=".txt,.epub,.mobi,.azw,.azw3,.prc,.fb2,.zip,.html,.htm,.xhtml,.md,.markdown,.rtf,.docx,.tsv" multiple hidden>
 </div>
 <div id="resultsCard" class="card" hidden><ul id="results" aria-live="polite"></ul></div>
 <div class="card"><div class="head"><b>设备概览</b><button type="button" class="mini" onclick="obOpen()">重看引导</button></div><div id="dash"><p class="dd">正在读取…</p></div></div>
@@ -527,7 +527,7 @@ async function info(){
   const r=await fetch('/info',{cache:'no-store'});if(!r.ok)throw Error('无法查询存储空间');policy=await r.json();
   const store=policy.is_flash?'内置存储':'TF 卡',mode=policy.mode==='sta'?'已有 Wi-Fi':'设备热点',saver=!!policy.screensaver_enabled;
   $('info').textContent=mode+' · '+store+'剩余 '+size(policy.free_bytes);
-  $('bookHint').textContent='TXT / EPUB / 词书 TSV'+(policy.file_limit?' · 单本上限 '+size(policy.file_limit):'')+' · 可多选';
+  $('bookHint').textContent='TXT / EPUB / MOBI / AZW3 / FB2 / HTML / MD / RTF / DOCX / 词书 TSV'+(policy.file_limit?' · 单本上限 '+size(policy.file_limit):'')+' · 可多选';
   $('fontInfo').textContent=policy.fonts_enabled?'单个上限 '+size(policy.font_limit)+' · 在设备“字体”页选用':'字体需要 TF 卡；请挂载后重新进入传书。';
   $('fontFiles').disabled=$('sendFonts').disabled=!policy.fonts_enabled;
   $('saverOff').hidden=saver;$('saverOn').hidden=!saver;$('pickSaver').disabled=$('saverFiles').disabled=!saver;
@@ -589,7 +589,7 @@ async function run(items){
       await info();if(cancelled||it.skip)throw Error('已取消');
       if(font&&!policy.fonts_enabled)throw Error('字体需要 TF 卡，请挂载后重新进入传书');
       if(saver&&!policy.screensaver_enabled)throw Error('屏保图片需要 TF 卡');
-      if(!(font?/\.ttf$/i:saver?/\.(jpe?g|png)$/i:/\.(txt|epub)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':saver?'屏保仅支持 JPG / PNG':'图书仅支持 TXT / EPUB');
+      if(!(font?/\.ttf$/i:saver?/\.(jpe?g|png)$/i:/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx)$/i).test(file.name))throw Error(font?'字体仅支持 TTF':saver?'屏保仅支持 JPG / PNG':'图书支持 TXT / EPUB / MOBI / AZW3 / FB2 / HTML / MD / RTF / DOCX');
       if(!file.size)throw Error('文件为空');
       const limit=font?policy.font_limit:saver?policy.screensaver_limit:policy.file_limit;
       if(limit&&file.size>limit)throw Error('超过单文件上限');
@@ -1539,7 +1539,7 @@ $('mdel').onclick=async()=>{if(busy||!picked.size)return;const names=[...picked]
 /* ---- 选择文件夹 / Folder upload ---- */
 if(!('webkitdirectory' in document.createElement('input')))$('sendDir').hidden=true;
 $('sendDir').onclick=()=>$('dirFiles').click();
-$('dirFiles').onchange=()=>{const fs=[...$('dirFiles').files].filter(f=>/\.(txt|epub|tsv)$/i.test(f.name));$('dirFiles').value='';if(!fs.length)return toast('文件夹里没有 TXT / EPUB 图书',true);queueFiles(fs,'book','results');};
+$('dirFiles').onchange=()=>{const fs=[...$('dirFiles').files].filter(f=>/\.(txt|epub|mobi|azw3?|prc|fb2|fb2\.zip|html?|xhtml|md|markdown|rtf|docx|tsv)$/i.test(f.name));$('dirFiles').value='';if(!fs.length)return toast('文件夹里没有可读的图书文件',true);queueFiles(fs,'book','results');};
 /* ---- 在线更新 / Online update ---- */
 let updTimer;
 async function loadUpd(){

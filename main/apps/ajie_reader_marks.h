@@ -48,6 +48,7 @@ typedef struct {
     bool marked;        ///< 选区落在已有划线上 / The selection lies on an existing highlight
     bool word;          ///< 英文按词调整 / Adjust by English words
     bool top;           ///< 卡片放上半屏 / Place the card in the upper half
+    bool in_vocab;      ///< 已在生词本里 / Already in the vocabulary book
 } aj_rm_card_t;
 
 EpdRect aj_rm_card_rect(bool top);

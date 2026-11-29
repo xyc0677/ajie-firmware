@@ -25,6 +25,10 @@ extern const app_desc_t app_ajie_weread;
 extern const app_desc_t app_ajie_fonts;
 extern const app_desc_t app_ajie_fontstore;
 extern const app_desc_t app_ajie_netdiag;
+extern const app_desc_t app_ajie_graycal;  // AJie 灰阶条校准 / AJie gray-ramp calibration
+extern const app_desc_t app_ajie_onboard;  // AJie 新手引导 / AJie first-run guide
+/// 首次开机要不要进新手引导（老设备已有设置则不要，并记为已引导）。/ Whether the first boot should open the guide (not for devices with settings).
+bool ajie_onboard_needed(void);
 extern const app_desc_t app_ajie_files;
 extern const app_desc_t app_ajie_words;
 extern const app_desc_t app_ajie_poems;
@@ -73,6 +77,8 @@ extern const app_desc_t app_ajie_daily;
 void ajie_subs_draw_daily_widget(uint8_t* fb, EpdRect r);
 /// 阅读器提供：下次进入时直接打开 path。/ Provided by the reader: open path directly on next entry.
 void app_book_open_direct(const char* path);
+/// 调试控制台用：一行阅读器状态。/ For the debug console: one line of reader state.
+void app_book_debug_state(char* out, size_t n);
 
 /// AJie 实体键：把左/右键翻译成页面自己已有的“右滑/左滑”手势（上一项/下一项），页面不处理（返回 NONE 且没发请求）
 /// 就由主循环落到全局键位。用法：AJ_NAV_KEYS(前缀, 手势函数)，描述符里设 .nav_keys = true, .on_key = 前缀_key。

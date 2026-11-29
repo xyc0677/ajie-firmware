@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cJSON.h"
 
@@ -42,3 +43,12 @@ typedef aj_src_result_t (*ajie_upd_try_fn)(const char* url, int index, void* use
 /// Try the primary URL and then each mirror, once each. *tried gets the attempt count; returns the last result.
 aj_src_result_t ajie_upd_try_sources(const char* primary, char mirrors[][AJ_UPD_URL_MAX], int n_mirrors,
                                      ajie_upd_try_fn fn, void* user, int* tried);
+
+/// 更新清单的“被签名消息”：固定字段按固定顺序拼成文本（notes 在最后），必须与 tools/release/sigmsg.py 逐字节一致。
+/// 写入 out（含结尾 0），返回长度（不含 0）；缓冲不够或 j 不是对象返回 0。
+/// The signed message of an update manifest: fixed fields in a fixed order (notes last); must match tools/release/sigmsg.py
+/// byte for byte. Writes to out (NUL-terminated) and returns the length (without the NUL); 0 if the buffer is too small or j is not an object.
+size_t ajie_upd_sig_message(const cJSON* j, char* out, size_t cap);
+
+/// 十六进制串转字节：长度必须正好是 2*n，且全是十六进制字符。/ Hex to bytes: the length must be exactly 2*n of hex digits.
+bool ajie_upd_hex_decode(const char* hex, uint8_t* out, size_t n);

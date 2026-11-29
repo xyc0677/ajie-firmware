@@ -3,6 +3,25 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-29 · ajie · AJie 0.13.0
+
+- 格式：新增 MOBI / AZW / AZW3 / PRC（无 DRM）、FB2（含 .fb2.zip）、HTML、Markdown、RTF、DOCX 阅读；TXT 自动识别 UTF-16、Big5、Shift-JIS、EUC-JP。
+  Formats: MOBI / AZW / AZW3 / PRC (no DRM), FB2 (incl. .fb2.zip), HTML, Markdown, RTF and DOCX; TXT detects UTF-16, Big5, Shift-JIS and EUC-JP.
+- 阅读：取词支持成语和日语词、查词卡一键加入生词本并带出处页码；孤行寡行控制；多设备进度“最新位置赢”（询问 / 自动跳转 / 忽略）；书库读出系列与出版社并可按作者、系列筛选；后台预排版，翻页不再等排版。
+  Reader: idiom and Japanese word lookup with one-tap vocabulary and page-numbered sources; widow/orphan control; "latest position wins" sync (ask / auto-jump / ignore); series and publisher metadata with author/series filters; background layout look-ahead so page turns no longer wait for layout.
+- 显示：智能刷新（按变化量选快刷、灰阶或整屏）、静置整理（默认关）、灰阶条校准页。
+  Display: smart refresh (chooses fast, gray or full refresh by how much changed), idle clean-up (off by default) and a gray-bar calibration page.
+- 设置：分“常用”和“高级”两层，首页默认只留在读卡，新增“精简模式”；主存储快满时自动清理旧数据，设置不会因存满丢失；设置键加版本迁移。
+  Settings: split into Common and Advanced, the home page defaults to the reading card only, a new Lean mode; the main NVS is cleaned automatically when nearly full so settings are never lost; versioned settings keys.
+- 体验：首次开机引导、英文界面（语言可选）、界面大小（标准/大）。
+  Experience: a first-run guide, an English UI (selectable) and a UI size option (standard/large).
+- 格式：MOBI 的脚注与精确目录、老式压缩的 MOBI、DOCX 表格与图片、文字型 PDF（基础版）。
+  Formats: MOBI footnotes and exact table of contents, old-style compressed MOBI, DOCX tables and pictures, text-based PDF (basic).
+- 更新：更新清单可离线签名验签；国内网络下检查和下载自动换用镜像。
+  Update: the update manifest can be signed and verified; the check and download fall back to mirrors on networks where the main site is slow.
+- 发布：网页安装增加“检测线路”，浏览器里逐条试线路并自动选最快的。
+  Installer: a line check that probes each download route in the browser and picks the fastest.
+
 ## 2026-11-29 · ajie · AJie 0.12.2
 
 - 在线更新：国内网络也能更新——检查清单和下载固件失败时自动换用 jsDelivr 镜像；网页安装增加镜像入口。

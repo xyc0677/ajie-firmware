@@ -15,7 +15,7 @@ for g in MINES SOKOBAN WOODFISH CALC; do
         -fsanitize=address,undefined -fno-sanitize-recover=undefined \
         -DGAME_$g -DGAME_NAME="\"$g\"" \
         -I$D/stubs -I$D -Imain -Imain/ui -Imain/app -Imain/font -Imain/apps -Imain/book \
-        tools/ajie_games_host_test.c $D/host.c $D/poems_blob.c main/ui/ajie_ui.c main/ajie_prefs.c tools/ajie_games_extra_stubs.c \
+        tools/ajie_games_host_test.c $D/host.c $D/poems_blob.c main/ui/ajie_ui.c main/ajie_i18n.c main/ajie_prefs.c tools/ajie_games_extra_stubs.c \
         -o "$OUT/test_$g" -lm 2>&1 | grep -v "reducing alignment" || true
     "$OUT/test_$g" || fail=1
 done

@@ -138,6 +138,8 @@ int aj_rx_track_px(void);
 int aj_rx_weight_add(void);
 bool aj_rx_justify(void);
 bool aj_rx_kinsoku(void);
+/// 孤行寡行控制（页尾不留段首孤行、页首不留段末寡行、标题不落页尾），默认开。/ Widow-orphan control, default on.
+bool aj_rx_widow(void);
 bool aj_rx_hang(void);
 bool aj_rx_autospace(void);
 bool aj_rx_autofmt(void);
@@ -216,7 +218,7 @@ typedef enum {
     // 排版页：行距 页边距 上下边距 首行缩进 段间距 字距 字重 辅助线 / Layout tab
     AJ_RX_S_LINE, AJ_RX_S_MARGIN, AJ_RX_S_MTB, AJ_RX_S_INDENT, AJ_RX_S_PARA, AJ_RX_S_TRACK, AJ_RX_S_WEIGHT, AJ_RX_S_GUIDE,
     // 版式页：自动排版 两端对齐 避头尾 悬挂标点 中西文间距 + 逐书保存 / Format tab
-    AJ_RX_S_AUTOFMT, AJ_RX_S_JUSTIFY, AJ_RX_S_KINSOKU, AJ_RX_S_HANG, AJ_RX_S_AUTOSPACE,
+    AJ_RX_S_AUTOFMT, AJ_RX_S_JUSTIFY, AJ_RX_S_KINSOKU, AJ_RX_S_HANG, AJ_RX_S_AUTOSPACE, AJ_RX_S_WIDOW,
     AJ_RX_S_BOOKSAVE, AJ_RX_S_BOOKDEF, AJ_RX_S_BOOKRESET,
     AJ_RX_S_REFRESH, AJ_RX_S_ANIM, AJ_RX_S_FLASH, AJ_RX_S_CHFLASH, AJ_RX_S_TAPZONE, AJ_RX_S_SWIPEONLY,
     AJ_RX_S_VERT, AJ_RX_S_ZH, AJ_RX_S_GLOSS, AJ_RX_S_PLAN, AJ_RX_S_ROT, AJ_RX_S_LOCK, AJ_RX_S_BG,
@@ -290,6 +292,9 @@ typedef enum { AJ_RX_E_NEXT = 0, AJ_RX_E_SHELF, AJ_RX_E_STAY, AJ_RX_E_COUNT } aj
 /// next_title 为 NULL 表示没有下一本。/ next_title NULL means no next book.
 void aj_rx_draw_end(uint8_t* fb, const char* book_title, const char* next_title, bool direct);
 int aj_rx_end_hit(int x, int y, bool has_next, EpdRect* rect);
+/// 同步冲突卡：画法同读完卡片；命中仍用 aj_rx_end_hit(x, y, false, …)：AJ_RX_E_SHELF = 跳转，AJ_RX_E_STAY = 留在这里。
+/// Sync conflict card: drawn like the end card; hits use aj_rx_end_hit(x, y, false, ...): AJ_RX_E_SHELF = jump, AJ_RX_E_STAY = stay.
+void aj_rx_draw_sync(uint8_t* fb, const char* book_title, const char* device, int remote_pct, const char* when, int local_pct);
 
 /* ---- 目录 / 书签列表 / Contents and bookmark list ---- */
 

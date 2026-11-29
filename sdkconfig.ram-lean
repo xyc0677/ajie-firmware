@@ -1,0 +1,13 @@
+# AJie 内存实验叠加配置（不是默认配置！）：只在 tools/ram_experiment.sh 里和 sdkconfig.defaults 叠加使用，
+# 用来在真机上对比“基线 / 精简”两组数字；确认稳定、数字有收益之后，才把对应行并进 sdkconfig.defaults。
+# Memory experiment overlay (NOT the default!): layered over sdkconfig.defaults only by tools/ram_experiment.sh, to compare
+# baseline vs lean numbers on the device; fold a line into sdkconfig.defaults only after it proved stable and useful.
+
+# 小于这个大小的 malloc() 先试内部 RAM（默认 16 KB）。降到 4 KB：4~16 KB 的中等块直接进 PSRAM，
+# 内部 RAM 留给 DMA / 中断 / 小对象，碎片也少。风险：被误当热路径缓冲的中等块会稍慢；没带 DMA 能力标记却需要 DMA 的代码会出错
+# （本工程的 SD / epdiy / USB 都用 heap_caps 显式要求内部或 DMA 内存，需要真机确认）。
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+
+# Wi-Fi 静态接收缓冲数：默认 10，本工程设到 16（每个约 1.6 KB，Wi-Fi 开着时占内部 RAM）。回到 10 省约 10 KB，
+# 代价是传书吞吐可能略降，要用传一本大书对比。
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10

@@ -81,6 +81,11 @@ int display_du_streak(void);
 /// 自动波形整屏刷：变化像素里没有中间灰 → DU，否则 GL16。一次到位。
 /// Auto-waveform full present: DU when no changed pixel targets a mid gray, else GL16. Final in one push.
 enum EpdDrawError update_display_auto(EpdiyHighlevelState* hl);
+/// AJie 智能刷新（页面级重画用）：按变化量选 DU / GL16、变化小就只推外接矩形，没变化就跳过或整理；allow_du=false 时只用 GL16。
+/// / AJie smart present (page-level repaints): DU or GL16 by what changed, only the bounding box when the change is small, skip or settle when nothing changed; allow_du=false means GL16 only.
+enum EpdDrawError update_display_page_smart(EpdiyHighlevelState* hl, bool allow_du);
+/// AJie 静置整理：整屏 GL16 + 全屏反推，收回静置后的灰度漂移，不黑闪；夜间模式不做。/ AJie idle settle: whole-screen GL16 with a full far start, pulls back drift without the black flash; no-op in night mode.
+enum EpdDrawError display_settle(EpdiyHighlevelState* hl);
 /// 同上，只推一块区域。/ The same for one area.
 enum EpdDrawError update_display_area_auto(EpdiyHighlevelState* hl, EpdRect area);
 /// 最近一次上电读到的面板温度（°C，夹到 0..50；读不到为 25）。/ Panel temperature from the last power-up (C, 0..50; 25 if unknown).

@@ -5,6 +5,7 @@
  * AJie 阅读器增强的绘制、命中、偏好与截图。说明见 ajie_reader_extras.h。
  * Drawing, hit tests, preferences and screenshots for the AJie reader extras; see ajie_reader_extras.h.
  */
+#include "ajie_i18n.h"
 #include "ajie_reliability.h"
 #include "ajie_reader_extras.h"
 #include "ajie_prefs.h"
@@ -19,6 +20,7 @@
 #include "ajie_reader_more.h"
 #include "book_progress.h"
 #include "book_image.h"
+#include "ajie_nvs_schema.h"
 #include "ajie_ui.h"
 #include "display.h"
 #include "ajie_zhconv.h"
@@ -55,6 +57,7 @@ static uint8_t s_mtb, s_track = 1, s_weight, s_justify, s_kinsoku = 1, s_hang, s
 // perceptual error of gray ones and the steps on curves and diagonals cannot be removed (stb coverage is already the
 // exact area, so supersampling before thresholding is no more accurate). Crisp text stays as an option.
 static uint8_t s_refresh = AJ_RX_RF_TEXT, s_chflash = 0;
+static uint8_t s_widow = 1;  // 孤行寡行控制（默认开）/ widow-orphan control (default on)
 static uint8_t s_remain = 1, s_swipe;  // 页脚剩余提示档、仅滑动翻页 / footer remaining hint step, swipe-only turning
 // 阅读背景：0 白底 1..3 方格 浅中深 4..6 边框 浅中深。/ Reading background: 0 plain, 1..3 grid, 4..6 border.
 #define BG_STYLES 7
@@ -82,11 +85,26 @@ static const uint8_t k_mtb_px[N_MTB] = { 0, 12, 24, 40, 60 };
 static const int8_t k_track_px[N_TRACK] = { -1, 0, 1, 2, 3 };
 static const uint8_t k_weight_add[N_WEIGHT] = { 0, 8, 16, 26 };  // 阅读字体额外加粗 px×100 / extra embolden of the reading font, px x100
 
+// 阅读设置命名空间 "ajread" 的键版本：1 = 0.12.x 的键集（rf6 / an9 / fl5 / cf2 等，换键让默认生效的历史都已并入这一版）。
+// 以后默认值或键变了：把 AJ_READ_SCHEMA 加 1，并在 migrate_read 里写那一步（老用户改过的值保留）。见 docs/NVS-KEYS.md。
+// Key version of the "ajread" namespace: 1 = the 0.12.x key set (rf6 / an9 / fl5 / cf2 ..., all earlier "rename the key"
+// history is folded into this version). When a default or a key changes later: bump AJ_READ_SCHEMA by one and write that
+// step in migrate_read (values the user changed are kept). See docs/NVS-KEYS.md.
+#define AJ_READ_SCHEMA 1
+static void migrate_read(nvs_handle_t h, int from, int to, bool existing) {
+    (void)h; (void)from; (void)to; (void)existing;  // 现在没有要迁的 / nothing to migrate yet
+}
+
 static void put_u8(const char* key, uint8_t v) {
+    ajie_rel_nvs_guard();
     nvs_handle_t h;
     if (ajie_user_nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u8(h, key, v);
-    nvs_commit(h);
+    esp_err_t e = nvs_set_u8(h, key, v);
+    if (e == ESP_ERR_NVS_NOT_ENOUGH_SPACE || e == ESP_ERR_NVS_PAGE_FULL || e == ESP_ERR_NVS_NO_FREE_PAGES) {
+        (void)ajie_rel_nvs_cleanup();
+        e = nvs_set_u8(h, key, v);
+    }
+    if (e == ESP_OK) nvs_commit(h);
     nvs_close(h);
 }
 
@@ -108,6 +126,7 @@ typedef struct { uint8_t ver, line, margin, para, indent, guide, status, reserve
 #define BF_AUTOSPACE 8
 #define BF_AUTOFMT 16
 #define BF_SWIPE 32
+#define BF_NOWIDOW 64  // 反向存（旧记录没有此位 = 开）/ stored inverted (old records lack it = on)
 static bool s_book_ovr;
 static char s_book_key[12];
 
@@ -120,7 +139,7 @@ static void book_save(void) {
     if (!s_book_key[0]) return;
     const book_cfg_t c = { 2, s_line, s_margin, s_para, s_indent, s_guide, s_status, (uint8_t)(0x80 | s_bg), s_mtb, s_track,
                            (uint8_t)((s_justify ? BF_JUSTIFY : 0) | (s_kinsoku ? BF_KINSOKU : 0) | (s_hang ? BF_HANG : 0) |
-                                     (s_autospace ? BF_AUTOSPACE : 0) | (s_autofmt ? BF_AUTOFMT : 0) | (s_swipe ? BF_SWIPE : 0)),
+                                     (s_autospace ? BF_AUTOSPACE : 0) | (s_autofmt ? BF_AUTOFMT : 0) | (s_swipe ? BF_SWIPE : 0) | (s_widow ? 0 : BF_NOWIDOW)),
                            s_weight, { (uint8_t)(0x80 | s_remain), 0, 0, 0 } };
     nvs_handle_t h;
     if (ajie_user_nvs_open_ext(BOOK_NS, NVS_READWRITE, &h) != ESP_OK) return;
@@ -179,13 +198,20 @@ void aj_rx_prefs_load(void) {
     // never inherits the previous user's unsaved items.
     s_status = AJ_RX_ST_DEFAULT; s_guide = AJ_RX_GUIDE_OFF;
     s_line = 3; s_margin = 3; s_para = 2; s_indent = 2; s_anim = 0; s_flash = 2;
-    s_remain = 1; s_swipe = 0;
+    s_remain = 1; s_swipe = 0; s_widow = 1;
     s_mtb = 0; s_track = 1; s_weight = 0; s_justify = 0; s_kinsoku = 1; s_hang = 0; s_autospace = 0; s_autofmt = 1;
     s_refresh = AJ_RX_RF_TEXT; s_chflash = 0; s_bg = 0;
     s_ring_stale = true;  // 边框缓存下次画页时在绘制锁里重建，这里不无锁释放 / the border cache is rebuilt under the draw lock on the next paint; no unlocked free here
     s_book_ovr = false; s_book_key[0] = 0;
     tz_defaults();
     nvs_handle_t h;
+    {
+        nvs_handle_t sh;
+        if (ajie_user_nvs_open(NS, NVS_READWRITE, &sh) == ESP_OK) {
+            ajie_nvs_schema_run(sh, AJ_READ_SCHEMA, migrate_read, true);
+            nvs_close(sh);
+        }
+    }
     if (ajie_user_nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return;
     uint8_t v;
     {
@@ -219,6 +245,7 @@ void aj_rx_prefs_load(void) {
     if (nvs_get_u8(h, "hng", &v) == ESP_OK) s_hang = v != 0;
     if (nvs_get_u8(h, "asp", &v) == ESP_OK) s_autospace = v != 0;
     if (nvs_get_u8(h, "afm", &v) == ESP_OK) s_autofmt = v != 0;
+    if (nvs_get_u8(h, "wdw", &v) == ESP_OK) s_widow = v != 0;
     // 新键 "an5"：0 关 1 滑动·快（默认）2 滑动·标准 3 仿真·快 4 仿真·标准；老 "an4"/"an3" 含义不同，不沿用（升级后默认改成滑动）。
     // New key "an5": 0 off, 1 slide fast (default), 2 slide standard, 3 curl fast, 4 curl standard; the old "an4"/"an3"
     // meant something else and are not carried over (upgrading lands on the slide default).
@@ -259,6 +286,7 @@ void aj_rx_book_bind(const char* path) {
             s_weight = c.weight; s_justify = (c.flags & BF_JUSTIFY) != 0; s_kinsoku = (c.flags & BF_KINSOKU) != 0;
             s_hang = (c.flags & BF_HANG) != 0; s_autospace = (c.flags & BF_AUTOSPACE) != 0; s_autofmt = (c.flags & BF_AUTOFMT) != 0;
             s_swipe = (c.flags & BF_SWIPE) != 0;
+            s_widow = (c.flags & BF_NOWIDOW) == 0;
             if ((c.pad[0] & 0x80) && (c.pad[0] & 0x7f) < 4) s_remain = c.pad[0] & 0x7f;  // 老记录无此位，沿用全局 / old records lack the bit and keep the global
             s_book_ovr = true;
         }
@@ -336,6 +364,7 @@ int aj_rx_track_px(void) { return k_track_px[s_track]; }
 int aj_rx_weight_add(void) { return k_weight_add[s_weight]; }
 bool aj_rx_justify(void) { return s_justify != 0; }
 bool aj_rx_kinsoku(void) { return s_kinsoku != 0; }
+bool aj_rx_widow(void) { return s_widow != 0; }
 bool aj_rx_hang(void) { return s_hang != 0; }
 bool aj_rx_autospace(void) { return s_autospace != 0; }
 bool aj_rx_autofmt(void) { return s_autofmt != 0; }
@@ -482,7 +511,7 @@ void aj_rx_draw_toolbar(uint8_t* fb, const aj_rx_state_t* st) {
     aj_card(fb, top);
     const int sh = shade();
     char right[48];
-    snprintf(right, sizeof(right), "字号 %d", st->px);
+    snprintf(right, sizeof(right), aj_tr("字号 %d"), st->px);
     const int rx = top.x + top.width - sh - 24;
     aj_text_right_t(fb, rx, top.y + 20, AJ_PX_TINY, right, false, AJ_T_INK, 15);
     int rw = aj_text_w(AJ_PX_TINY, right, false);
@@ -504,7 +533,7 @@ void aj_rx_draw_toolbar(uint8_t* fb, const aj_rx_state_t* st) {
     aj_card(fb, panel);
     char autolabel[24];
     int ppm = aj_rx_auto_ppm(st->auto_step);
-    if (ppm) snprintf(autolabel, sizeof(autolabel), "每分 %d", ppm);
+    if (ppm) snprintf(autolabel, sizeof(autolabel), aj_tr("每分 %d"), ppm);
     else snprintf(autolabel, sizeof(autolabel), "自动翻页");
     const char* labels[AJ_RX_T_COUNT] = {
         "目录", st->bookmarked ? "删书签" : "加书签", "书摘", "搜索", "字号小", "字号大", autolabel,
@@ -573,7 +602,7 @@ void aj_rx_draw_status(uint8_t* fb, EpdRect line, const aj_rx_state_t* st) {
         // 剩余提示：本章还剩几页 / 本章约几分钟 / 全书约几分钟；未知时不画。/ Remaining hint; skipped when unknown.
         const int v = s_remain == 1 ? st->remain_pages : s_remain == 2 ? st->remain_ch_min : st->remain_book_min;
         if (v >= 0 && xr - line.x > 200) {
-            if (s_remain == 1) snprintf(t, sizeof(t), "本章剩 %d 页", v);
+            if (s_remain == 1) snprintf(t, sizeof(t), aj_tr("本章剩 %d 页"), v);
             else if (v >= 60) snprintf(t, sizeof(t), "%s %d小时%d分", s_remain == 2 ? "本章约" : "全书约", v / 60, v % 60);
             else snprintf(t, sizeof(t), "%s %d 分", s_remain == 2 ? "本章约" : "全书约", v);
             aj_text_right_t(fb, xr, ty, AJ_PX_TINY, t, false, AJ_T_INK, 15);
@@ -589,7 +618,7 @@ void aj_rx_draw_status(uint8_t* fb, EpdRect line, const aj_rx_state_t* st) {
     int ppm = aj_rx_auto_ppm(st->auto_step);
     if (ppm) {
         // 自动翻页标记：黑底小签。/ Auto-turn mark: a small black tag.
-        snprintf(t, sizeof(t), "自动 %d", ppm);
+        snprintf(t, sizeof(t), aj_tr("自动 %d"), ppm);
         int w = aj_text_w(AJ_PX_TINY, t, true) + 20;
         EpdRect chip = { xr - w, cy - 15, w, 30 };
         aj_round_fill(fb, chip, 8, AJ_INK);
@@ -680,7 +709,7 @@ static const char* row_label(int i) {
     static const char* const names[] = {
         "页脚显示", "章节名", "页码", "全书进度", "时间", "电量", "进度条", "页眉", "剩余提示",
         "行距", "左右边距", "上下边距", "首行缩进", "段间距", "字距", "字重", "阅读辅助线",
-        "自动排版（TXT）", "两端对齐", "避头尾", "悬挂标点", "中西文自动间距",
+        "自动排版（TXT）", "两端对齐", "避头尾", "悬挂标点", "中西文自动间距", "孤行寡行控制",
         "仅本书保存排版", "设为新书默认", "本书恢复默认",
         "刷新方式", "翻页动画", "整屏刷新", "换章时整屏刷新", "点击分区", "仅滑动翻页",
         "竖排（从右往左）", "简繁转换", "生词释义（英文书）", "阅读计划", "屏幕方向", "锁定触摸", "阅读背景",
@@ -772,6 +801,7 @@ void aj_rx_draw_sheet(uint8_t* fb) {
         else if (i == AJ_RX_S_KINSOKU) aj_switch(fb, xr, cy, s_kinsoku != 0);
         else if (i == AJ_RX_S_HANG) aj_switch(fb, xr, cy, s_hang != 0);
         else if (i == AJ_RX_S_AUTOSPACE) aj_switch(fb, xr, cy, s_autospace != 0);
+        else if (i == AJ_RX_S_WIDOW) aj_switch(fb, xr, cy, s_widow != 0);
         else if (i == AJ_RX_S_VERT) aj_switch(fb, xr, cy, aj_more_vertical());
         else if (i == AJ_RX_S_GLOSS) aj_switch(fb, xr, cy, aj_more_gloss());
         else if (i == AJ_RX_S_CHFLASH) aj_switch(fb, xr, cy, s_chflash != 0);
@@ -817,7 +847,7 @@ int aj_rx_sheet_apply(int item) {
             put_u8("mtb", s_mtb); put_u8("trk", s_track); put_u8("wgt", s_weight); put_u8("jst", s_justify);
             put_u8("ksk", s_kinsoku); put_u8("hng", s_hang); put_u8("asp", s_autospace); put_u8("afm", s_autofmt);
             put_u8("gl", s_guide); put_u8("st2", s_status); put_u8("bg", s_bg);
-            put_u8("rmn", s_remain); put_u8("swp", s_swipe);
+            put_u8("rmn", s_remain); put_u8("swp", s_swipe); put_u8("wdw", s_widow);
             if (s_book_ovr) { book_erase(); s_book_ovr = false; }
             return AJ_RX_SA_SHEET;
         case AJ_RX_S_BOOKRESET: {
@@ -856,6 +886,7 @@ int aj_rx_sheet_apply(int item) {
         case AJ_RX_S_KINSOKU: s_kinsoku = !s_kinsoku; put_layout("ksk", s_kinsoku); return AJ_RX_SA_LAYOUT;
         case AJ_RX_S_HANG: s_hang = !s_hang; put_layout("hng", s_hang); return AJ_RX_SA_LAYOUT;
         case AJ_RX_S_AUTOSPACE: s_autospace = !s_autospace; put_layout("asp", s_autospace); return AJ_RX_SA_LAYOUT;
+        case AJ_RX_S_WIDOW: s_widow = !s_widow; put_layout("wdw", s_widow); return AJ_RX_SA_LAYOUT;
         case AJ_RX_S_ANIM: s_anim = (uint8_t)((s_anim + 1) % ANIM_STEPS); put_u8("an9", s_anim); return 0;
         case AJ_RX_S_REFRESH: aj_rx_cycle_refresh(); return AJ_RX_SA_REPAINT;
         case AJ_RX_S_CHFLASH: s_chflash = !s_chflash; put_u8("cf2", s_chflash); return 0;
@@ -981,6 +1012,36 @@ void aj_rx_draw_end(uint8_t* fb, const char* book_title, const char* next_title,
     if (next_title) aj_button(fb, end_button(slot++), "下一本", true);
     aj_button(fb, end_button(slot++), direct ? "返回" : "回书架", !next_title);
     aj_button(fb, end_button(slot), "留在这里", false);
+}
+
+// 同步冲突提示：别的设备读到更新的位置，问跳不跳。按钮位置和读完卡片的“回书架/留在这里”相同：
+// 第一个按钮（AJ_RX_E_SHELF）= 跳转，第二个（AJ_RX_E_STAY）= 留在这里。
+// Sync conflict prompt: another device holds a newer position; jump or stay. The buttons sit where the end card's
+// "Shelf/Stay" are: the first (AJ_RX_E_SHELF) jumps, the second (AJ_RX_E_STAY) stays.
+void aj_rx_draw_sync(uint8_t* fb, const char* book_title, const char* device, int remote_pct, const char* when, int local_pct) {
+    EpdRect c = END_CARD(false);
+    const int sh = shade();
+    const int x = c.x + 40, w = c.width - sh - 80;
+    aj_card(fb, c);
+    EpdRect tag = { c.x + (c.width - sh - 300) / 2, c.y + 36, 300, 84 };
+    aj_card_dark(fb, tag);
+    aj_text_center_t(fb, tag.x + (tag.width - sh) / 2, tag.y + (tag.height - sh - AJ_PX_H1) / 2 - 4, AJ_PX_H1, "进度更新", true, 15, 0);
+    int y = c.y + 148;
+    const char* title = book_title && book_title[0] ? book_title : "这本书";
+    if (aj_text_w(AJ_PX_BODY, title, true) <= w) {
+        text_center_fit(fb, x, w, y, AJ_PX_BODY, title, true, AJ_T_INK, 15);
+        y += 52;
+    } else y = aj_text_wrap_t(fb, x, y, w, AJ_PX_BODY, 46, title, 2, true, AJ_T_INK, 15) + 6;
+    char line[160];
+    snprintf(line, sizeof(line), "%.24s 读到 %d%%", device && device[0] ? device : "其他设备", remote_pct);
+    text_center_fit(fb, x, w, y, AJ_PX_BODY, line, true, AJ_T_INK, 15);
+    y += 52;
+    snprintf(line, sizeof(line), "%s · 本机 %d%%", when && when[0] ? when : "刚刚", local_pct);
+    text_center_fit(fb, x, w, y, AJ_PX_SMALL, line, false, AJ_T_INK, 15);
+    aj_hline(fb, x, c.y + 288, w, AJ_LINE);
+    text_center_fit(fb, x, w, c.y + 314, AJ_PX_SMALL, "跳到那个位置继续读吗？", false, AJ_T_INK, 15);
+    aj_button(fb, end_button(0), "跳转到那里", true);
+    aj_button(fb, end_button(1), "留在这里", false);
 }
 
 int aj_rx_end_hit(int x, int y, bool has_next, EpdRect* rect) {

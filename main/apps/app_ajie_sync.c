@@ -320,6 +320,10 @@ static void render_kosync(uint8_t* fb) {
     int y = AJ_BODY_TOP;
     y = switch_row(fb, y, "开启同步", ajie_kosync_enabled());
     y = switch_row(fb, y, "开书拉取，合书上传", ajie_kosync_auto());
+    {
+        static const char* const cf[] = { "询问", "自动跳转", "忽略" };
+        y = row(fb, y, AJ_ICON_COUNT, "其他设备进度更新时", cf[ajie_kosync_conflict_mode()], false);
+    }
     if (c) {
         bool ok = ajie_sync_cfg_get(AJ_SRC_KOSYNC, c);
         ajx_host(c->url, v, sizeof(v));
@@ -666,12 +670,13 @@ static app_redraw_t sync_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
         case V_KOSYNC:
             if (b == 0) ajie_kosync_set_enabled(!ajie_kosync_enabled());
             else if (b == 1) ajie_kosync_set_auto(!ajie_kosync_auto());
-            else if (b >= 2 && b <= 4) {
+            else if (b == 2) ajie_kosync_set_conflict_mode((ajie_kosync_conflict_mode() + 1) % 3);
+            else if (b >= 3 && b <= 5) {
                 aj_src_cfg_t* c = heap_caps_malloc(sizeof(*c), MALLOC_CAP_SPIRAM);
                 bool ok = c && ajie_sync_cfg_get(AJ_SRC_KOSYNC, c);
                 free(c);
                 if (!ok) { result(V_KOSYNC, "还没填账号，请先在传书网页里填写"); return APP_REDRAW_PAGE; }
-                run(b == 2 ? CMD_AUTH : b == 3 ? CMD_REG : CMD_PUSH_ALL);
+                run(b == 3 ? CMD_AUTH : b == 4 ? CMD_REG : CMD_PUSH_ALL);
             } else return APP_REDRAW_NONE;
             return APP_REDRAW_PAGE;
         case V_NO_WIFI:

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
 #include "ajie_life.h"
 #include "ajie_prefs.h"
@@ -133,7 +134,7 @@ static void draw_strip(uint8_t* fb) {
     aj_stats_t st;
     ajie_stats_get(&st);
     char b[48];
-    if (st.dated) snprintf(b, sizeof(b), "连续阅读 %d 天", st.streak);
+    if (st.dated) snprintf(b, sizeof(b), aj_tr("连续阅读 %d 天"), st.streak);
     else snprintf(b, sizeof(b), "连续阅读 — 天");
     aj_text_t(fb, AJ_MARGIN, STRIP_Y + (STRIP_H - AJ_PX_SMALL) / 2 - 2, AJ_PX_SMALL, b, true, AJ_T_INK, 15);
     const int32_t t = ajie_stats_today();
@@ -162,10 +163,12 @@ static void draw_date_card(uint8_t* fb, EpdRect r) {
     if (aj_local_time(&y, &mo, &d, &wd, &h, &mi)) {
         snprintf(b, sizeof(b), "%d", d);
         aj_text_t(fb, x, r.y + 6, 120, b, true, AJ_T_INK, 15);
-        snprintf(b, sizeof(b), "%d月 · %s", mo, k_wk[wd % 7]);
+        static const char* const k_mon_en[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        if (ajie_i18n_en()) snprintf(b, sizeof(b), "%s · %s", k_mon_en[(mo + 11) % 12], aj_tr(k_wk[wd % 7]));
+        else snprintf(b, sizeof(b), "%d月 · %s", mo, k_wk[wd % 7]);
         aj_text_t(fb, x, r.y + 138, AJ_PX_BODY, b, true, AJ_T_INK, 15);
         aj_lunar_t l;
-        if (ajie_lunar_from_solar(y, mo, d, &l)) {
+        if (!ajie_i18n_en() && ajie_lunar_from_solar(y, mo, d, &l)) {  // 农历在英文下隐藏 / the lunar date is hidden in English
             snprintf(b, sizeof(b), "%s年%s", l.gz_str, l.date_str);
             aj_text_fit_t(fb, x, r.y + 182, w, AJ_PX_TINY, b, false, AJ_T_INK, 15);
         }
@@ -177,7 +180,7 @@ static void draw_date_card(uint8_t* fb, EpdRect r) {
     aj_stats_t st;
     ajie_stats_get(&st);
     aj_text_t(fb, x, r.y + 236, AJ_PX_TINY, "今日阅读", false, AJ_T_INK, 15);
-    snprintf(b, sizeof(b), st.dated ? "%d 分" : "— 分", st.today_min);
+    snprintf(b, sizeof(b), aj_tr(st.dated ? "%d 分" : "— 分"), st.today_min);
     aj_text_t(fb, x, r.y + 264, 44, b, true, AJ_T_INK, 15);
     // 迷你柱：7 根，最后一根是今天。/ Mini bars: seven, the last is today.
     const int32_t t = ajie_stats_today();
@@ -238,8 +241,8 @@ static void draw_book_card(uint8_t* fb, EpdRect card) {
     char info[64] = "";
     if (bs) {
         const int eta = ajie_stats_book_eta_min(bs);
-        if (eta > 0) snprintf(info, sizeof(info), "累计 %d 分钟 · 约剩 %d 分钟", (int)(bs->total_sec / 60), eta);
-        else snprintf(info, sizeof(info), "累计 %d 分钟", (int)(bs->total_sec / 60));
+        if (eta > 0) snprintf(info, sizeof(info), aj_tr("累计 %d 分钟 · 约剩 %d 分钟"), (int)(bs->total_sec / 60), eta);
+        else snprintf(info, sizeof(info), aj_tr("累计 %d 分钟"), (int)(bs->total_sec / 60));
     }
     aj_text_t(fb, ix, card.y + 214, AJ_PX_TINY, "全书进度", true, AJ_T_INK, 15);
     if (info[0]) aj_text_right_t(fb, ix + iw, card.y + 214, AJ_PX_TINY, info, false, AJ_T_INK, 15);
@@ -259,8 +262,8 @@ static void draw_book_card(uint8_t* fb, EpdRect card) {
     int avg = 0;
     week_sum(&avg);
     char l1[32], l2[40];
-    snprintf(l1, sizeof(l1), "当前阅读进度 %d%%", b->pct);
-    snprintf(l2, sizeof(l2), "近 7 天日均 %d 分钟", avg);
+    snprintf(l1, sizeof(l1), aj_tr("当前阅读进度 %d%%"), b->pct);
+    snprintf(l2, sizeof(l2), aj_tr("近 7 天日均 %d 分钟"), avg);
     aj_text_t(fb, ix, card.y + 350, AJ_PX_TINY, l1, false, AJ_T_INK, 15);
     aj_text_right_t(fb, ix + iw, card.y + 350, AJ_PX_TINY, l2, false, AJ_T_INK, 15);
     // 按钮：翻开续读 + 换书。/ Buttons: resume and switch.

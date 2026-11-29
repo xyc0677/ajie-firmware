@@ -13,6 +13,8 @@
  */
 #pragma once
 
+#include "ajie_nvs_policy.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -89,6 +91,14 @@ int ajie_rel_crash_count(void);
 int ajie_rel_nvs_free_pct(void);
 /// nvs_ext 分区余量百分比，没有该分区返回 -1；低于 15% 时日志告警。/ nvs_ext headroom percent, -1 when absent; warns below 15%.
 int ajie_rel_nvs_ext_free_pct(void);
+/// 写 NVS 前调用：余量紧张就先淘汰低价值数据（旧书进度）。限频 5 秒；非主任务只记一笔，由主循环处理，所以任何线程都能调。
+/// Call before an NVS write: when headroom is tight, evict low-value data (old reading progress) first. Rate-limited to 5 s;
+/// from another task it only leaves a request the main loop serves, so any task may call it.
+void ajie_rel_nvs_guard(void);
+/// 立刻清理低价值数据（旧书进度，有卡时先归档到 TF），返回清掉的记录数。设置写入遇到“存储满”时、以及设置里的“清理存储空间”用它。
+/// Clean low-value data now (old reading progress, archived to the card first when present); returns the records removed.
+/// Used when a setting write hits "storage full" and by the "Clean storage" button.
+int ajie_rel_nvs_cleanup(void);
 /// 当前固件还在等确认（未满足健康条件）。/ The running firmware still awaits confirmation.
 bool ajie_rel_ota_pending(void);
 /// 网页用：最近崩溃报告 JSON（malloc，调用方 free）。HTTP 任务可调。

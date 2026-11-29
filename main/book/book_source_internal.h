@@ -6,6 +6,7 @@
  * Frozen: Preserve original byte offsets, replace invalid encoding, never write files.
  */
 #pragma once
+#include "book_enc.h"
 #include "book_source.h"
 #include <stdbool.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@ typedef struct {
     book_entry_t *entries; ///< PSRAM 目录 / PSRAM index
     size_t count; ///< 目录条数 / Entry count
     uint32_t total; ///< 文件长度 / File length
-    bool gbk; ///< GBK 编码 / GBK encoding
+    book_enc_t enc; ///< 文本编码（UTF-8 / GBK / UTF-16 / Big5 / Shift-JIS / EUC-JP）/ Text encoding
     uint32_t bom; ///< BOM 字节数 / BOM size
 } book_txt_t;
 /// 建立 TXT 目录。/ Build the TXT index.

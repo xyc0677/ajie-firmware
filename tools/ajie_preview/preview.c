@@ -9,6 +9,7 @@
  * states, splash, screensaver) with host fakes for hardware, library and network, renders text with
  * the built-in font, and writes 684x1216 grayscale PGMs. Refresh, touch and networking are not exercised.
  */
+#include "ajie_i18n.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -411,6 +412,9 @@ void ajie_screensaver_draw(uint8_t* fb, const uint8_t* classic);
 int main(int argc, char** argv) {
     if (argc < 3) { fprintf(stderr, "usage: preview builtin.ttf outdir\n"); return 2; }
     font_load(argv[1]);
+    // AJIE_LANG=en / AJIE_LARGE=1：预览英文界面与大字号。/ Preview the English UI and the large UI size.
+    { const char* l = getenv("AJIE_LANG"); if (l && !strcmp(l, "en")) ajie_i18n_set_lang(AJ_LANG_EN); }
+    if (getenv("AJIE_LARGE")) ajie_i18n_set_ui_large(true);
     app_ctx_t ctx = { .fb = s_fb };
     ajie_library_scan();
     // 模拟半年的阅读记录。/ Sample half a year of reading.

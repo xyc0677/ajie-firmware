@@ -98,3 +98,9 @@ Desktop.ini
 *.suo       # Visual Studio Solution User Options
 *.sln.docstates # Visual Studio
 backup/
+
+# 更新清单签名私钥绝不进仓库 / the update-manifest signing private key never goes into the repository
+*.pem
+*.key
+*signing*
+.ajie-sign/

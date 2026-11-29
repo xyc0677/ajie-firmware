@@ -27,6 +27,8 @@
 #include "ajie_net.h"
 #include "ajie_reliability.h"
 #include "ajie_session.h"
+#include "ajie_update_pubkey.h"
+#include "ajie_update_selftest.h"
 #include "ajie_update_src.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -152,6 +154,68 @@ static bool sd_ready(uint64_t* free_bytes) {
     return true;
 }
 
+/* ---- 清单验签 / Manifest signature ---- */
+
+static bool s_sig_req;  ///< NVS "upd_sig_req"：1 = 没有签名的清单一律拒绝；0（默认）= 只警告 / 1 rejects unsigned manifests; 0 (default) only warns
+
+// ECDSA P-256 + SHA-256 的验签（PSA）：公钥是 65 字节未压缩点，签名是 64 字节 r||s。
+// ECDSA P-256 / SHA-256 verification through PSA: a 65-byte uncompressed public point and a 64-byte r||s signature.
+static bool sig_verify(const uint8_t* pub, const uint8_t* msg, size_t len, const uint8_t* sig) {
+    psa_key_attributes_t at = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&at, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&at, 256);
+    psa_set_key_usage_flags(&at, PSA_KEY_USAGE_VERIFY_MESSAGE);
+    psa_set_key_algorithm(&at, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+    psa_key_id_t id = 0;
+    if (psa_import_key(&at, pub, 65, &id) != PSA_SUCCESS) return false;
+    const psa_status_t st = psa_verify_message(id, PSA_ALG_ECDSA(PSA_ALG_SHA_256), msg, len, sig, 64);
+    psa_destroy_key(id);
+    return st == PSA_SUCCESS;
+}
+
+// 第一次检查更新时验一次内置的测试向量，确认 PSA 验签这条路径本身是好的（与正式公钥无关）。
+// On the first check, verify the built-in test vector to prove the PSA path works (independent of the production key).
+static void sig_selftest_once(void) {
+    static bool done;
+    if (done) return;
+    done = true;
+    psa_crypto_init();
+    const bool good = sig_verify(AJ_SELFTEST_PUBKEY, (const uint8_t*)AJ_SELFTEST_MSG, sizeof(AJ_SELFTEST_MSG) - 1, AJ_SELFTEST_SIG);
+    uint8_t bad[64];
+    memcpy(bad, AJ_SELFTEST_SIG, 64);
+    bad[10] ^= 1;
+    const bool reject = !sig_verify(AJ_SELFTEST_PUBKEY, (const uint8_t*)AJ_SELFTEST_MSG, sizeof(AJ_SELFTEST_MSG) - 1, bad);
+    ESP_LOGI(TAG, "signature selftest: accept=%d reject-tampered=%d", good, reject);
+}
+
+/// 0 = 签名有效；1 = 清单没有签名；-1 = 签名无效或格式不对。/ 0 valid, 1 unsigned, -1 invalid or malformed.
+static int manifest_sig_check(const cJSON* j) {
+    const cJSON* sg = cJSON_GetObjectItem((cJSON*)j, "signature");
+    if (!cJSON_IsString(sg) || !sg->valuestring[0]) return 1;
+    uint8_t raw[64];
+    if (!ajie_upd_hex_decode(sg->valuestring, raw, sizeof(raw))) return -1;
+    char* msg = heap_caps_malloc(MANIFEST_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!msg) return -1;
+    const size_t n = ajie_upd_sig_message(j, msg, MANIFEST_MAX);
+    int rc = -1;
+    if (n) {
+        psa_crypto_init();
+        rc = sig_verify(AJ_UPDATE_PUBKEY, (const uint8_t*)msg, n, raw) ? 0 : -1;
+    }
+    free(msg);
+    return rc;
+}
+
+bool ajie_update_sig_required(void) { return s_sig_req; }
+void ajie_update_set_sig_required(bool on) {
+    s_sig_req = on;
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "upd_sig_req", on ? 1 : 0);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 /* ---- 配置 / Configuration ---- */
 
 void ajie_update_init(void) {
@@ -170,6 +234,8 @@ void ajie_update_init(void) {
         if (nvs_get_str(h, "skip", s_skip, &n) != ESP_OK) s_skip[0] = 0;
         n = sizeof(done);
         if (nvs_get_str(h, "done", done, &n) != ESP_OK) done[0] = 0;
+        uint8_t sr = 0;
+        if (nvs_get_u8(h, "upd_sig_req", &sr) == ESP_OK) s_sig_req = sr != 0;
         nvs_close(h);
     }
     // 上次在线升级后的第一次开机：升级成功提示一下，没起来（被回滚）也要说。/ First boot after an online update: say so on success, and also when the new firmware was rolled back.
@@ -299,6 +365,20 @@ static void do_check(void) {
     }
     cJSON* j = cJSON_Parse(r.body);
     ajx_resp_free(&r);
+    // 官方地址（默认地址及其镜像）取到的清单要验签；用户自己填的地址说明他信任那个来源，不强制。
+    // A manifest from the official source (default URL and its mirrors) is verified; a user-entered URL means the user trusts it.
+    sig_selftest_once();
+    if (!strcmp(s_url, AJ_UPDATE_DEFAULT_URL)) {
+        const int sc = manifest_sig_check(j);
+        if (sc < 0 || (sc > 0 && s_sig_req)) {
+            cJSON_Delete(j);
+            ESP_LOGW(TAG, "manifest rejected: signature %s", sc < 0 ? "invalid" : "missing");
+            set_state(AJ_UPD_FAILED, sc < 0 ? "清单签名无效" : "清单没有签名");
+            return;
+        }
+        if (sc > 0) ESP_LOGW(TAG, "unsigned manifest accepted (upd_sig_req=0)");
+        else ESP_LOGI(TAG, "manifest signature ok");
+    }
     cJSON* ver = cJSON_GetObjectItem(j, "version");
     cJSON* minv = cJSON_GetObjectItem(j, "min_version");
     cJSON* notes = cJSON_GetObjectItem(j, "notes");

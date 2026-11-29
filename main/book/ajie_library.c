@@ -20,6 +20,7 @@
 #include "ajie_userdata.h"
 #include "book_comic.h"
 #include "book_epub.h"
+#include "book_source.h"
 #include "book_image.h"
 #include "book_progress.h"
 #include "esp_heap_caps.h"
@@ -41,6 +42,8 @@ typedef struct {
     uint8_t pad[3];
     char title[120];
     char author[64];
+    char series[64];
+    char publisher[48];
 } cover_head_t;
 
 typedef struct {
@@ -158,11 +161,15 @@ static void read_cache_head(aj_book_t* b, uint8_t* state) {
     FILE* f = fopen(path, "rb");
     if (!f) return;
     cover_head_t h;
-    if (fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "AJC1", 4) && h.size == b->size) {
+    if (fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "AJC2", 4) && h.size == b->size) {
         h.title[sizeof(h.title) - 1] = 0;
         h.author[sizeof(h.author) - 1] = 0;
+        h.series[sizeof(h.series) - 1] = 0;
+        h.publisher[sizeof(h.publisher) - 1] = 0;
         if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
         copy_utf8(b->author, sizeof(b->author), h.author);
+        copy_utf8(b->series, sizeof(b->series), h.series);
+        copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
         b->meta_ready = true;
         *state = h.has_cover ? AJ_COVER_IMAGE : AJ_COVER_NONE;
     }
@@ -226,6 +233,8 @@ static bool reuse_old(aj_book_t* b, uint8_t* state) {
         if (o->size == b->size && !strcmp(o->path, b->path)) {
             memcpy(b->title, o->title, sizeof(b->title));
             memcpy(b->author, o->author, sizeof(b->author));
+            memcpy(b->series, o->series, sizeof(b->series));
+            memcpy(b->publisher, o->publisher, sizeof(b->publisher));
             b->meta_ready = o->meta_ready;
             *state = s_old_state[k];
             return true;
@@ -295,8 +304,7 @@ static void scan_dir(const char* path, int depth) {
         {
             const char* ext = strrchr(ent->d_name, '.');
             // CBZ / PDF 只在书库里列出，打开交给阅读器。/ CBZ / PDF are listed only; the reader handles opening.
-            if (!ext || (strcasecmp(ext, ".txt") && strcasecmp(ext, ".epub") && strcasecmp(ext, ".cbz") &&
-                         strcasecmp(ext, ".pdf"))) continue;
+            if (!ext || !book_format_listable(book_format_of(ent->d_name))) continue;
             aj_book_t* b = &s_books[s_count];
             memset(b, 0, sizeof(*b));
             int len = snprintf(b->path, sizeof(b->path), "%s/%s", path, ent->d_name);
@@ -305,7 +313,8 @@ static void scan_dir(const char* path, int depth) {
             if (stat(b->path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
             b->size = (uint32_t)st.st_size;
             b->added = st.st_mtime > 0 ? (uint32_t)st.st_mtime : 0;
-            b->epub = !strcasecmp(ext, ".epub");
+            b->fmt = (uint8_t)book_format_of(ent->d_name);
+            b->epub = book_format_has_meta((book_format_t)b->fmt);
             title_from_name(b, ent->d_name);
             book_progress_t p;
             b->has_progress = book_progress_load(b->path, b->size, &p);
@@ -454,12 +463,14 @@ bool ajie_cover_prepare(int index) {
     aj_book_t* b = &s_books[index];
     uint8_t* data = NULL;
     size_t len = 0;
-    cover_head_t h = { .magic = { 'A', 'J', 'C', '1' }, .size = b->size };
-    esp_err_t err = book_epub_info(b->path, h.title, sizeof(h.title), h.author, sizeof(h.author),
-                                   &data, &len, COVER_SRC_MAX);
+    cover_head_t h = { .magic = { 'A', 'J', 'C', '2' }, .size = b->size };
+    esp_err_t err = book_epub_info_ex(b->path, h.title, sizeof(h.title), h.author, sizeof(h.author), h.series, sizeof(h.series),
+                                      h.publisher, sizeof(h.publisher), &data, &len, COVER_SRC_MAX);
     if (err == ESP_OK) {
         if (h.title[0]) copy_utf8(b->title, sizeof(b->title), h.title);
         copy_utf8(b->author, sizeof(b->author), h.author);
+        copy_utf8(b->series, sizeof(b->series), h.series);
+        copy_utf8(b->publisher, sizeof(b->publisher), h.publisher);
     }
     b->meta_ready = true;
     uint8_t* cover = NULL;

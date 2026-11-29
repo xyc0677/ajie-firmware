@@ -10,10 +10,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "book_formats.h"
 #include "html_text.h"
 typedef enum {
     BOOK_KIND_TXT, ///< 文本 / Plain text
     BOOK_KIND_EPUB, ///< EPUB 容器 / EPUB container
+    BOOK_KIND_OTHER, ///< MOBI / FB2 / HTML / Markdown / RTF / DOCX
 } book_kind_t;
 /// 打开并替换当前书源。/ Open and replace the current source.
 esp_err_t book_open(const char *path);
@@ -47,3 +49,7 @@ uint32_t book_total_bytes(void);
 uint32_t book_chapter_byte_offset(size_t i);
 /// 当前类型；关闭时默认 TXT。/ Current kind, defaulting to TXT when closed.
 book_kind_t book_kind(void);
+/// AJie：书名、作者、封面原图（调用方 free），EPUB 之外的格式走各自后端；不支持返回 ESP_ERR_NOT_SUPPORTED。
+/// AJie: title, author and raw cover bytes (caller frees); formats besides EPUB use their own backends; ESP_ERR_NOT_SUPPORTED otherwise.
+esp_err_t book_any_info(const char *path, char *title, size_t title_cap, char *author, size_t author_cap, uint8_t **cover,
+                        size_t *cover_len, size_t cover_limit);

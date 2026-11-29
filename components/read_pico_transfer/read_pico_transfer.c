@@ -41,7 +41,12 @@ static bool name_ext_ok(const char *ext, int kind) {
     if (!ext) return false;
     if (kind == NAME_FONT) return !strcasecmp(ext, ".ttf");
     if (kind == NAME_IMAGE) return !strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".png");
-    return !strcasecmp(ext, ".txt") || !strcasecmp(ext, ".epub");
+    // AJie：文本阅读器能打开的格式（与 main/book/book_formats.c 一致）。.fb2.zip 的扩展名是 .zip，由文件名后缀另判。
+    // AJie: formats the text reader opens (kept in step with main/book/book_formats.c); .fb2.zip arrives as .zip and is judged by its name suffix.
+    static const char *const k_ext[] = {".txt", ".epub", ".mobi", ".azw", ".azw3", ".prc", ".fb2", ".html", ".htm", ".xhtml",
+                                        ".md", ".markdown", ".rtf", ".docx"};
+    for (size_t i = 0; i < sizeof(k_ext) / sizeof(k_ext[0]); i++) if (!strcasecmp(ext, k_ext[i])) return true;
+    return false;
 }
 
 static bool is_image_name(const char *name) {
@@ -64,7 +69,11 @@ static bool decode_name_kind(const char *encoded, char *out, size_t cap, int kin
     }
     out[n] = 0;
     if (!n || out[0] == '.' || out[0] == ' ' || out[n - 1] == ' ' || strstr(out, "..")) return false;
-    if (!name_ext_ok(strrchr(out, '.'), kind)) return false;
+    if (!name_ext_ok(strrchr(out, '.'), kind)) {
+        // .fb2.zip 的扩展名是 .zip，按整个后缀放行（只对图书）。/ .fb2.zip ends in .zip: allow it by the whole suffix (books only).
+        const size_t ol = strlen(out);
+        if (!(kind == NAME_BOOK && ol > 8 && !strcasecmp(out + ol - 8, ".fb2.zip"))) return false;
+    }
     // 拒绝非规范 UTF-8、代理项与越界码点。/ Reject noncanonical UTF-8, surrogates and out-of-range code points.
     for (size_t i = 0; i < n;) {
         uint32_t cp; unsigned more; unsigned char c = (unsigned char)out[i++];

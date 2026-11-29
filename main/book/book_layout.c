@@ -42,6 +42,11 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "ttf_font.h"
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+#include "esp_timer.h"
+#define LAYOUT_PROF 1
+#endif
 
 // 竖排里旋转的字靠临时切 epdiy 旋转来画；主机预览没有旋转时只画直立。
 // Rotated glyphs in vertical text are drawn by briefly switching the epdiy rotation; host previews without it draw upright.
@@ -65,6 +70,11 @@ static size_t* s_pages;
 // Per-page vertical justification: high 16 bits spread height, low 16 bits row count; 0 means none (last page, image pages).
 static uint32_t* s_fill;
 static int s_rows;                 // 正在排的页已放行数 / Rows placed on the page being filled
+// 孤行寡行控制：记住本页最后放的一行，换页时必要时把它挪到下一页。/ Widow-orphan control: remember the last row placed
+// on the page so a page break may move it to the next page.
+typedef struct { size_t start; int64_t used_before; int gap; bool first, pe, heading, plain; } row_rec_t;
+static row_rec_t s_hist[3];        // 本页最后三行：[0] 最后一行 / The page's last three rows: [0] is the last
+static bool s_prev_pe;             // 上一行是段落末行（或全书开头）/ The previous row ended a paragraph (or the book start)
 static int s_last_gap;             // 该页末行后的段距 / Gap after that page's last row
 static size_t s_count;
 static size_t s_capacity;
@@ -250,6 +260,8 @@ void book_layout_free(void) {
     s_pages = NULL;
     s_fill = NULL;
     s_rows = s_last_gap = 0;
+    s_prev_pe = true;
+    memset(s_hist, 0, sizeof(s_hist));
     s_line = NULL;
     s_text = NULL;
     s_count = s_capacity = s_len = 0;
@@ -264,7 +276,9 @@ void book_layout_free(void) {
 static bool append_page(size_t off) {
     if (s_count == PAGE_MAX) return false;
     if (s_count == s_capacity) {
-        size_t cap = s_capacity ? s_capacity * 2 : 16;
+        // 一次留足（PAGE_MAX 页，约 48 KB PSRAM）：后台排版线程追加页时主线程可能在读页表，不能 realloc 挪走。
+        // Reserve everything at once (PAGE_MAX pages, ~48 KB PSRAM): the background layout task appends while the main task may read the table, so it must never be moved by a realloc.
+        size_t cap = PAGE_MAX;
         size_t* pages = heap_caps_realloc(s_pages, cap * sizeof(*pages), PSRAM_CAPS);
         if (!pages) return false;
         s_pages = pages;
@@ -274,7 +288,9 @@ static bool append_page(size_t off) {
         s_capacity = cap;
     }
     s_fill[s_count] = 0;
-    s_pages[s_count++] = off;
+    s_pages[s_count] = off;
+    __sync_synchronize();  // 先写内容再公布页数 / Publish the count only after the entry is written
+    s_count++;
     return true;
 }
 // 收起正在排的页：剩下不到两行高就均摊到行间，多了（插图挤走）就不动。
@@ -371,9 +387,22 @@ static int vclass(uint32_t c) {
 // 字在行（竖排为列）里的推进量：横排取字宽；竖排旋转字取字宽，其余一律一个字身。
 // A glyph's advance along the line (column when vertical): its width horizontally; vertically rotated glyphs use
 // their width and everything else one em.
+#ifdef LAYOUT_PROF
+static int64_t s_prof_adv_us;
+static uint32_t s_prof_adv_n;
+#endif
 static int glyph_adv(int px, const char* g) {
-    if (!s_vert) return ttf_text_width_px(px, g);
-    return vclass(glyph_cp(g)) == V_ROTATE ? ttf_text_width_px(px, g) : px;
+#ifdef LAYOUT_PROF
+    const int64_t t0 = esp_timer_get_time();
+#endif
+    int r;
+    if (!s_vert) r = ttf_text_width_px(px, g);
+    else r = vclass(glyph_cp(g)) == V_ROTATE ? ttf_text_width_px(px, g) : px;
+#ifdef LAYOUT_PROF
+    s_prof_adv_us += esp_timer_get_time() - t0;
+    ++s_prof_adv_n;
+#endif
+    return r;
 }
 
 /* ---- AJie 生词释义行 / AJie gloss rows ---- */
@@ -783,9 +812,21 @@ fail:
     return false;
 }
 
-bool book_layout_extend(size_t pages) {
-    if (!s_count) return false;
-    if (!pages || s_complete) return true;
+// bg=true：后台线程调用。遇到还没探测的插图（要读图头，只能主线程做）或释义行（词典不线程安全）就停下返回 0；出错不释放排版，
+// 返回 -1，由主线程的同步路径再试并按老办法处理。
+// bg=true: called by the background task. It stops with 0 at an unprobed illustration (the header read is main-task only)
+// or with gloss rows (the dictionary is not thread safe); on an error it keeps the layout and returns -1 so the main
+// task's synchronous path retries and handles it the old way.
+static int extend_impl(size_t pages, bool bg) {
+    if (!s_count) return bg ? 0 : false;
+    if (!pages || s_complete) return 1;
+    if (bg && !s_vert && s_style.gloss && s_gloss_fn) return 0;
+#ifdef LAYOUT_PROF
+    const int64_t prof_t0 = esp_timer_get_time();
+    s_prof_adv_us = 0; s_prof_adv_n = 0;
+    uint32_t prof_lines = 0;
+    const size_t prof_p0 = book_layout_page_count();
+#endif
     size_t target = pages > PAGE_MAX - book_layout_page_count() ? PAGE_MAX : book_layout_page_count() + pages;
     while (s_scan < s_len) {
         line_t ln;
@@ -793,32 +834,86 @@ bool book_layout_extend(size_t pages) {
         const blk_t* block = block_at(s_scan);
         // 排到还没探测过的插图时才读图头；块表由调用方分配，回调可写尺寸。
         // Probe an unprobed illustration only when reached; the caller allocated the blocks, so the sizer may write sizes.
-        if (s_sizer && block && block->image_src && !block->image && !block->image_probed)
+        if (s_sizer && block && block->image_src && !block->image && !block->image_probed) {
+            if (bg) return 0;  // 读图头只能在主线程做 / Reading the image header is main-task only
             s_sizer((blk_t*)block, s_sizer_user);
+        }
+#ifdef LAYOUT_PROF
+        ++prof_lines;
+#endif
         int line_height = row_height(block, ln.px) + gloss_height(&ln);
         if (line_height > s_flow.height) goto fail;
         bool big;
         line_height = place_height(block, line_height, s_used, &big);
         if (s_used + line_height > s_flow.height || (big && s_used > 0)) {
+            // 孤行寡行：①下一行是多行段的末行（单独去下一页 = 寡行）②本页最后一行是段首（单独留在页尾 = 孤行）
+            // ③本页最后一行是标题（标题不落页尾）。满足就把本页最后一行挪到下一页（最多挪两行），页上至少留两行。
+            // Widow-orphan: (1) the next row is the last line of a multi-line paragraph (alone on the next page = widow),
+            // (2) the page's last row starts a paragraph that continues (alone at the foot = orphan), (3) the last row is
+            // a heading (no heading at the foot). Then move the page's last row to the next page (at most two rows), keeping two rows.
+            if (!s_style.no_widow && !big && !is_picture(block)) {
+                int moved = 0;
+                while (moved < 2 && s_rows >= 3 && s_hist[0].plain) {
+                    const bool widow = moved == 0 && (ln.paragraph_end || ln.next >= s_len) && !s_prev_pe;
+                    const bool orphan = s_hist[0].first && !s_hist[0].pe;
+                    if (!(widow || orphan || s_hist[0].heading)) break;
+                    s_scan = s_hist[0].start;
+                    s_used = s_hist[0].used_before;
+                    --s_rows;
+                    s_last_gap = s_hist[1].gap;
+                    s_prev_pe = s_hist[0].first;
+                    s_hist[0] = s_hist[1];
+                    s_hist[1] = s_hist[2];
+                    memset(&s_hist[2], 0, sizeof(s_hist[2]));
+                    ++moved;
+                }
+                if (moved) {
+                    close_page();
+                    if (!append_page(s_scan)) goto fail;
+                    s_used = 0;
+                    if (book_layout_page_count() >= target) return 1;
+                    continue;  // 从被挪的那一行重新排起 / Lay out again from the moved row
+                }
+            }
             close_page();
             if (!append_page(s_scan)) goto fail;
             s_used = 0;
-            if (book_layout_page_count() >= target) return true;
+            if (book_layout_page_count() >= target) {
+#ifdef LAYOUT_PROF
+                ESP_LOGI("layout", "%s extend +%u pages lines=%u adv_calls=%u adv=%lld us total=%lld us just=%d kin=%d track=%d auto=%d",
+                         bg ? "bg" : "sync", (unsigned)(book_layout_page_count() - prof_p0), (unsigned)prof_lines, (unsigned)s_prof_adv_n,
+                         (long long)s_prof_adv_us, (long long)(esp_timer_get_time() - prof_t0), (int)s_style.justify,
+                         (int)!s_style.no_kinsoku, (int)s_style.track, (int)s_style.autospace);
+#endif
+                return 1;
+            }
             // 换页后按空页重新定高（大图在空页上不缩）。/ Re-place on the empty page (a big image does not shrink there).
             line_height = place_height(block, row_height(block, ln.px) + gloss_height(&ln), 0, &big);
         }
+        const int64_t used_before = s_used;
+        const bool first_row = s_prev_pe;
         s_used += line_height;
         ++s_rows;
         if (big) { s_used = s_flow.height; s_last_gap = 0; }  // 大图后另起一页 / Start a new page after a big image
         else { s_last_gap = row_gap(block, &ln, line_height); s_used += s_last_gap; }
+        s_hist[2] = s_rows > 2 ? s_hist[1] : (row_rec_t){0};
+        s_hist[1] = s_rows > 1 ? s_hist[0] : (row_rec_t){0};
+        s_hist[0] = (row_rec_t){ .start = s_scan, .used_before = used_before, .gap = s_last_gap, .first = first_row,
+                                 .pe = ln.paragraph_end, .heading = ln.heading, .plain = !big && !is_picture(block) };
+        s_prev_pe = ln.paragraph_end || big || is_picture(block);
         s_scan = ln.next;
     }
+    __sync_synchronize();
     s_complete = true;
-    return true;
+    return 1;
 fail:
+    if (bg) return -1;
     book_layout_free();
-    return false;
+    return 0;
 }
+
+bool book_layout_extend(size_t pages) { return extend_impl(pages, false) > 0; }
+int book_layout_extend_bg(size_t pages) { return extend_impl(pages, true); }
 
 size_t book_layout_page_count(void) { return s_count ? s_count - !s_complete : 0; }
 bool book_layout_complete(void) { return s_complete; }

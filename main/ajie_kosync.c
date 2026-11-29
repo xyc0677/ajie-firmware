@@ -316,7 +316,7 @@ int ajie_kosync_flush_pending(void) {
 
 static bool book_ext(const char* name) {
     const char* e = strrchr(name, '.');
-    return e && (!strcasecmp(e, ".epub") || !strcasecmp(e, ".txt"));
+    return e && book_ext_text_book(name);
 }
 
 int ajie_books_with_progress(aj_book_visit_t visit, void* user, volatile bool* cancel) {

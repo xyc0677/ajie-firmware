@@ -173,6 +173,8 @@ void read_pico_pmu_drain_events(void);
 bool read_pico_pmu_take_key_short(void);
 /// AJie：抽队列并返回这次见到的有效短按次数（双击判断用）。/ AJie: drain the queue and return how many valid short presses were seen (for double-click detection).
 int read_pico_pmu_take_key_clicks(void);
+/// AJie 调试控制台专用：注入 n 次电源键点击（1~4）。/ For the AJie debug console only: inject n power-key clicks (1-4).
+void read_pico_pmu_debug_inject_clicks(int n);
 /// AJie：true 时按下（KEY_DOWN）就算一次点击，不等松手的 SHORT。/ AJie: when true a press (KEY_DOWN) counts as a click, without waiting for the release SHORT.
 void read_pico_pmu_set_click_on_down(bool on);
 /// AJie：最近两次按下事件（PMU 时钟）的间隔，毫秒；不足两次返回很大的数。/ AJie: gap between the last two key-down events (PMU clock), ms; huge when fewer than two.

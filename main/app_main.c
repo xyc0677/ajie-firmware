@@ -15,6 +15,8 @@
 #include <stdint.h>
 
 #include "ajie_assets.h"
+#include "ajie_common.h"
+#include "ajie_heapdiag.h"
 #include "ajie_assets_rescue.h"
 #include "ajie_prefs.h"
 #include "ajie_reliability.h"
@@ -23,6 +25,7 @@
 #include "ajie_weather.h"
 #include "ajie_countdown.h"
 #include "ajie_reader_extras.h"
+#include "ajie_i18n.h"
 #include "ajie_splash.h"
 #include "ajie_time.h"
 #include "app_loop.h"
@@ -104,8 +107,10 @@ void app_main(void) {
     // AJie reliability: reset reason, crash counter and safe mode, OTA pending, coredump (before fonts: safe mode
     // uses the built-in font).
     ajie_rel_boot();
+    ajie_heapdiag_start();  // 开机 30 s / 150 s / 300 s 各打一行内存与栈余量 / one memory + stack line at 30 s, 150 s and 300 s
     ajie_update_init();
     ajie_prefs_init();
+    ajie_i18n_init();  // 界面语言与大小 / UI language and size
     aj_rx_register_forget_hook();  // 删书时顺手清逐书排版与阅读计划 / clear per-book typesetting and reading plan on delete
     display_set_deghost(ajie_prefs_deghost());
     display_set_invert(ajie_prefs_night());  // 夜间模式开机即生效 / night mode applies from boot
@@ -165,6 +170,6 @@ void app_main(void) {
         // Resume the self-test page if a power-cut interrupted it.
         // AJie 安全模式：开机先进安全模式页（不自动打开上次的书）。/ AJie safe mode: boot into the safe-mode page
         // (no automatic book).
-        .first_app = st_resume ? app_selftest_page() : ajie_rel_safe_mode() ? &app_ajie_safe : app_home_page(),
+        .first_app = st_resume ? app_selftest_page() : ajie_rel_safe_mode() ? &app_ajie_safe : ajie_onboard_needed() ? &app_ajie_onboard : app_home_page(),
     });
 }

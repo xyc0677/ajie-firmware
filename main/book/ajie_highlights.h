@@ -76,6 +76,8 @@ char* ajie_hl_export_json(void);
 #define AJ_VOCAB_FILE "生词本.tsv"
 /// 追加一个生词；已经在生词本里返回 ESP_ERR_INVALID_STATE（不重复写）。/ Append a word; ESP_ERR_INVALID_STATE when already there.
 esp_err_t ajie_vocab_add(const char* word, const char* phon, const char* mean, const char* note);
+/// 这个词是否已经在生词本里。/ Whether the word is already in the vocabulary book.
+bool ajie_vocab_has(const char* word);
 /// 查本地词书；找到返回 true 并写出音标和释义（释义里多条用“；”连接）。has_dict 说明卡上有没有可查的词书。
 /// Look the word up in local word books; true with the phonetic and meaning (senses joined by "；") when found.
 /// has_dict tells whether any lookup book exists on the card.

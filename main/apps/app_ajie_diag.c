@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ajie_i18n.h"
 #include "ajie_common.h"
 #include "ajie_reliability.h"
 #include "ajie_session.h"
@@ -258,10 +259,10 @@ static void upd_render(app_ctx_t* ctx, uint8_t* fb) {
     const EpdRect card = { AJ_MARGIN, y, w, 150 };
     aj_card_dark(fb, card);
     char v[96], host[48];
-    snprintf(v, sizeof(v), "当前版本 %s", esp_app_get_description()->version);
+    snprintf(v, sizeof(v), aj_tr("当前版本 %s"), esp_app_get_description()->version);
     aj_text_t(fb, card.x + 30, card.y + 22, AJ_PX_H2, v, true, 15, 0);
     url_host(host, sizeof(host));
-    if (host[0]) snprintf(v, sizeof(v), "更新源 %s", host);
+    if (host[0]) snprintf(v, sizeof(v), aj_tr("更新源 %s"), host);
     else snprintf(v, sizeof(v), "还没有设置更新清单地址");
     aj_text_fit_t(fb, card.x + 30, card.y + 88, card.width - 70, AJ_PX_SMALL, v, false, 15, 0);
     y += card.height + 26;
@@ -285,7 +286,7 @@ static void upd_render(app_ctx_t* ctx, uint8_t* fb) {
 
     if (st.state == AJ_UPD_AVAILABLE && s_confirm) {
         // 确认页：把风险和注意事项摆清楚再开始。/ Confirm page: state the risks and cautions before starting.
-        snprintf(v, sizeof(v), "确认升级到 v%s", st.version);
+        snprintf(v, sizeof(v), aj_tr("确认升级到 v%s"), st.version);
         y = aj_text_wrap_t(fb, AJ_MARGIN, y, w, AJ_PX_H2, AJ_PX_H2 + 12, v, 2, true, AJ_T_INK, 15) + 16;
         const char* tips[5] = {
             "· 约需 2 到 5 分钟，看网速。",
@@ -306,7 +307,7 @@ static void upd_render(app_ctx_t* ctx, uint8_t* fb) {
         aj_text_t(fb, AJ_MARGIN, y, AJ_PX_H1, v, true, AJ_T_INK, 15);
         y += AJ_PX_H1 + 10;
         const char* date = ajie_update_date();
-        if (date[0]) { snprintf(v, sizeof(v), "发布于 %s", date); aj_text_t(fb, AJ_MARGIN, y, AJ_PX_SMALL, v, false, AJ_T_INK, 15); y += AJ_PX_SMALL + 16; }
+        if (date[0]) { snprintf(v, sizeof(v), aj_tr("发布于 %s"), date); aj_text_t(fb, AJ_MARGIN, y, AJ_PX_SMALL, v, false, AJ_T_INK, 15); y += AJ_PX_SMALL + 16; }
         aj_hline(fb, AJ_MARGIN, y, w, AJ_INK);
         y += 16;
         aj_text_t(fb, AJ_MARGIN, y, AJ_PX_SMALL, "更新内容", true, AJ_T_INK, 15);
@@ -470,7 +471,7 @@ static app_redraw_t upd_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
         case ACT_LATER: case ACT_OK: ctx->request_return = true; return APP_REDRAW_NONE;
         case ACT_SKIP: {
             char t[96];
-            snprintf(t, sizeof(t), "已跳过 v%s，有更新的版本才会再提示", st.version);
+            snprintf(t, sizeof(t), aj_tr("已跳过 v%s，有更新的版本才会再提示"), st.version);
             ajie_update_skip();
             ajie_toast_set(t);
             ctx->request_return = true;

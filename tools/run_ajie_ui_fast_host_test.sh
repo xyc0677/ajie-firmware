@@ -12,8 +12,8 @@ mkdir -p "$OUT"
 REF=${1:-main/ui/ajie_ui.c}
 common=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers
         -Itools/ajie_ui_fast_stubs -Itools/ajie_preview/stubs -Imain -Imain/ui -Imain/font)
-cc "${common[@]}" tools/ajie_ui_fast_host_test.c "$REF" tools/ajie_preview/poems_blob.c -o "$OUT/ref"
-cc "${common[@]}" -DAJ_FB_DIRECT tools/ajie_ui_fast_host_test.c main/ui/ajie_ui.c tools/ajie_preview/poems_blob.c -o "$OUT/fast"
+cc "${common[@]}" tools/ajie_ui_fast_host_test.c "$REF" main/ajie_i18n.c tools/ajie_preview/poems_blob.c -o "$OUT/ref"
+cc "${common[@]}" -DAJ_FB_DIRECT tools/ajie_ui_fast_host_test.c main/ui/ajie_ui.c main/ajie_i18n.c tools/ajie_preview/poems_blob.c -o "$OUT/fast"
 echo "== reference ($REF, per-pixel) =="
 "$OUT/ref" "$OUT/ref.bin"
 echo "== fast (AJ_FB_DIRECT) =="

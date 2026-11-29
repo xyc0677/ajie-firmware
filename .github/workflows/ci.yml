@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 ajie
+# SPDX-License-Identifier: Apache-2.0
+#
+# 持续集成：用官方 ESP-IDF 容器完整编译固件，并跑主机测试。源文件在 tools/ci/ci.yml，公开仓库里它被复制成
+# .github/workflows/ci.yml（由 tools/public_scrub.py 生成公开树时放进去）。
+# Continuous integration: build the firmware in the official ESP-IDF container and run the host tests. The source file is
+# tools/ci/ci.yml; the public tree gets a copy as .github/workflows/ci.yml (placed by tools/public_scrub.py).
+#
+# 说明 / Notes:
+# - 固件编译是硬性检查；主机测试里个别只能在 macOS 上跑的项目在 Linux 上会失败，所以主机测试这一步先作为“警告”
+#   （continue-on-error），把失败列表写进日志；确认每个测试在 Linux 上都通过后，删掉 continue-on-error 并清空 SKIP_TESTS。
+# - The firmware build is a hard check. A few host tests were only exercised on macOS and may fail on Linux, so the host-test
+#   step is advisory for now (continue-on-error) and prints the failures; once every test passes on Linux, drop
+#   continue-on-error and empty SKIP_TESTS.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache managed components
+        uses: actions/cache@v4
+        with:
+          path: managed_components
+          key: managed-${{ hashFiles('dependencies.lock') }}
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py build
+
+      - name: Firmware size
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py size | tail -n 20
+
+      - name: Upload firmware images
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.sha }}
+          path: |
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/AJie.bin
+            build/ota_data_initial.bin
+            build/ajie-assets.bin
+          if-no-files-found: error
+
+      - name: Host tests (advisory)
+        continue-on-error: true
+        shell: bash
+        env:
+          # 在 Linux 上还没验证过、要跳过的测试脚本名（空格分隔）。/ Test scripts not yet verified on Linux (space separated).
+          SKIP_TESTS: ""
+        run: |
+          apt-get update -qq && apt-get install -y -qq zlib1g-dev openssl >/dev/null
+          . $IDF_PATH/export.sh
+          bash tools/run_host_tests.sh

@@ -70,7 +70,7 @@ void aj_rm_draw_card(uint8_t* fb, const aj_rm_card_t* c) {
     if (c->info && c->info[0]) aj_text_fit_t(fb, x, info_bottom - AJ_PX_TINY - 4, w, AJ_PX_TINY, c->info, true, AJ_T_INK, 15);
     aj_hline(fb, x, r.y + 298, w, AJ_INK);
     const char* labels[AJ_RM_C_COUNT] = {
-        "生词本", c->marked ? "删划线" : "划线", c->marked && c->note && c->note[0] ? "改批注" : "批注", "搜全书",
+        c->in_vocab ? "已记生词" : "生词本", c->marked ? "删划线" : "划线", c->marked && c->note && c->note[0] ? "改批注" : "批注", "搜全书",
         c->word ? "少一词" : "少一字", c->word ? "多一词" : "多一字", "关闭",
     };
     for (int i = 0; i < AJ_RM_C_COUNT; ++i) aj_button(fb, card_button(c->top, i), labels[i], i == AJ_RM_C_MARK && !c->marked);

@@ -84,6 +84,9 @@ void ajie_prefs_cycle_clock_style(void);
 const char* ajie_clock_style_name(int v);
 /// 首页卡片组：出现在首页卡片组里的小组件位掩码（位 = aj_home_widget_t），首页组件本身总是排在书卡后第一张。
 /// / Home card deck: bit mask of widgets in the deck (bit = aj_home_widget_t); the chosen home widget is always the first after the book card.
+/// 精简模式：应用页只留阅读相关的应用（整机设置，默认关）。/ Lean mode: the apps page keeps reading-related apps only (device-wide, default off).
+bool ajie_prefs_lean(void);
+void ajie_prefs_set_lean(bool on);
 uint32_t ajie_prefs_home_cards(void);
 void ajie_prefs_toggle_home_card(int w);
 aj_home_widget_t ajie_prefs_home_widget(void);
@@ -140,6 +143,12 @@ void ajie_prefs_set_img_gamma(int v);
 bool ajie_prefs_img_levels(void);
 void ajie_prefs_set_img_levels(bool on);
 void ajie_prefs_apply_image(void);
+/// 智能刷新：页面级重画按变化量选 DU/GL16、变化小只推外接矩形（默认开）。/ Smart present: page-level repaints pick DU/GL16 by what changed and push only the bounding box when small (default on).
+bool ajie_prefs_smart_refresh(void);
+void ajie_prefs_set_smart_refresh(bool on);
+/// 静置整理：页面静止约 45 s 后做一次不闪的整屏 GL16，收回灰度漂移（默认关；阅读中、夜间不做）。/ Idle settle: after ~45 s of stillness one flash-free whole-screen GL16 pulls back drift (default off; not while reading or in night mode).
+bool ajie_prefs_idle_settle(void);
+void ajie_prefs_set_idle_settle(bool on);
 /// 刷屏期间的点按补发（实验项，默认关）。/ Replay taps made during a push (experiment, off by default).
 bool ajie_prefs_touch_catch(void);
 void ajie_prefs_set_touch_catch(bool on);

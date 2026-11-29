@@ -52,6 +52,8 @@
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 #include "read_pico_pmu.h"
 #include "read_pico_sd.h"
@@ -67,8 +69,8 @@ static const char* TAG = "ajie_rel";
 #define POWERDOWN_MIN_MS 15000
 #define RTC_MAGIC 0xA71E5AFEu
 #define CRASH_TEXT_MAX 2048
-#define NVS_LOW_PCT 15
-#define NVS_CRIT_PCT 5
+#define NVS_LOW_PCT AJ_NVS_LOW_PCT
+#define NVS_CRIT_PCT AJ_NVS_CRIT_PCT
 #define PROGRESS_KEEP 200
 
 // RTC 慢速内存：panic/看门狗/软件复位后仍在。/ RTC slow memory: survives panics, watchdogs and software resets.
@@ -88,7 +90,9 @@ static esp_reset_reason_t s_reason;
 static bool s_dump_pending;
 static char* s_crash_text;
 static bool s_prune_done;
-static int64_t s_last_rtc_ms, s_last_bat_ms, s_last_sd_ms, s_last_nvs_ms;
+static int64_t s_last_rtc_ms, s_last_bat_ms, s_last_sd_ms, s_last_nvs_ms, s_guard_ms;
+static TaskHandle_t s_main_task;     ///< ajie_rel_boot 所在的主任务 / the main task that ran ajie_rel_boot
+static volatile bool s_guard_req;    ///< 别的任务请求的护栏检查 / a guard check requested by another task
 static int s_bat_pct = -1;
 static bool s_warn20, s_warn10, s_low;
 static int s_crit_hits;
@@ -164,6 +168,39 @@ static void refresh_nvs_stats(void) {
             ESP_LOGW(TAG, "NVS_EXT low: %u of %u entries free (%d%%), %u namespaces", (unsigned)ex.available_entries,
                      (unsigned)ex.total_entries, s_nvs_ext_free_pct, (unsigned)ex.namespace_count);
     }
+}
+
+/* ---- NVS 余量护栏 / NVS headroom guard ---- */
+
+int ajie_rel_nvs_cleanup(void) {
+    // 先归档到 TF 再删；归档不成才强制删，保证设置还写得进去。/ Archive to the card first; delete anyway only when that fails, so settings still fit.
+    int n = book_progress_prune(PROGRESS_KEEP / 5, false);
+    refresh_nvs_stats();
+    if (ajie_rel_nvs_plan(s_nvs_free_pct) > 0) {
+        n += book_progress_prune(PROGRESS_KEEP / 5, true);
+        refresh_nvs_stats();
+    }
+    ESP_LOGW(TAG, "nvs cleanup: removed %d progress records, main %d%% free, ext %d%% free", n, s_nvs_free_pct, s_nvs_ext_free_pct);
+    return n;
+}
+
+static void guard_run(void) {
+    refresh_nvs_stats();
+    const int plan = ajie_rel_nvs_plan(s_nvs_free_pct);
+    if (plan == 0) return;
+    const int n = book_progress_prune(plan == 2 ? PROGRESS_KEEP / 4 : PROGRESS_KEEP / 2, plan == 2);
+    ESP_LOGW(TAG, "nvs guard: %d%% free (plan %d), pruned %d progress records", s_nvs_free_pct, plan, n);
+    if (n > 0) refresh_nvs_stats();
+}
+
+void ajie_rel_nvs_guard(void) {
+    const int64_t now = esp_timer_get_time() / 1000;
+    if (s_guard_ms && now - s_guard_ms < 5000) return;  // 限频 / rate limit
+    s_guard_ms = now;
+    // 只有主任务自己做淘汰（它会写 TF 归档文件）；别的任务（网页服务）只留请求。
+    // Only the main task prunes (it writes the TF archive); other tasks (the web server) just leave a request.
+    if (s_main_task && xTaskGetCurrentTaskHandle() != s_main_task) { s_guard_req = true; return; }
+    guard_run();
 }
 
 /* ---- coredump ---- */
@@ -287,6 +324,7 @@ void ajie_rel_boot(void) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t st;
     s_pending = running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+    s_main_task = xTaskGetCurrentTaskHandle();
     refresh_nvs_stats();
     esp_register_shutdown_handler(on_shutdown);
     if (s_safe) app_settings_force_builtin_fonts();
@@ -413,6 +451,8 @@ aj_rel_action_t ajie_rel_tick(int64_t now, bool pmu_free) {
             if (n > 0) { ESP_LOGI(TAG, "pruned %d old progress records", n); refresh_nvs_stats(); }
         }
     }
+    // 别的任务（网页服务）写设置前留下的护栏请求，由主循环处理。/ Guard requests left by other tasks (the web server) are served here.
+    if (s_guard_req) { s_guard_req = false; guard_run(); }
     // 每 10 分钟看一次 NVS 余量，紧张就多淘汰一些进度记录。/ Every 10 min check NVS headroom; prune harder when tight.
     if (now - s_last_nvs_ms >= 600000) {
         s_last_nvs_ms = now;

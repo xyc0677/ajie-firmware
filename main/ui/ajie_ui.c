@@ -6,6 +6,7 @@
  * Implementation of the AJie UI primitives (v2). See ajie_ui.h.
  */
 #include "ajie_ui.h"
+#include "ajie_i18n.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -127,8 +128,20 @@ static inline void px_set(uint8_t* fb, int x, int y, uint8_t gray) {
 
 /* ---- 文字 / Text ---- */
 
+// 界面大字号：20~40 px 的字放大 1.25 倍（最多 48），标题和大数字不动；纵向保持原来的视觉中心。
+// Large UI: text of 20..40 px grows 1.25x (cap 48); headings and big numbers stay; the vertical center is kept.
+static int scale_px(int px) {
+    if (!g_aj_ui_large || px < 20 || px > 40) return px;
+    const int e = px * 5 / 4;
+    return e > 48 ? 48 : e;
+}
+
 static void draw(uint8_t* fb, int x, int y_top, int px, const char* s, bool bold, int tone, int bg) {
+    s = aj_tr(s);  // 中文下只读一个全局 / in Chinese this only reads a global
     if (s == NULL || s[0] == 0) return;
+    const int px0 = px;
+    px = scale_px(px);
+    y_top -= (px - px0) / 2;
     const int old = ttf_get_weight();
     if (bold) ttf_set_weight(700);
     ttf_draw_text_px(fb, x, y_top + ttf_ascender_px(px), px, s, EPD_DRAW_ALIGN_LEFT, (uint8_t)tone, (uint8_t)bg);
@@ -145,6 +158,8 @@ void aj_text(uint8_t* fb, int x, int y_top, int px, const char* s, bool bold, bo
 
 int aj_text_w(int px, const char* s, bool bold) {
     if (s == NULL) return 0;
+    s = aj_tr(s);
+    px = scale_px(px);
     const int old = ttf_get_weight();
     if (bold) ttf_set_weight(700);
     const int w = ttf_text_width_px(px, s);
@@ -186,6 +201,8 @@ static void ellipsize(char* line, size_t* n, int width, int px, bool bold) {
 int aj_text_wrap_t(uint8_t* fb, int x, int y_top, int width, int px, int line_h,
                    const char* s, int max_lines, bool bold, int tone, int bg) {
     char line[260];
+    s = aj_tr(s);
+    if (g_aj_ui_large && px >= 20 && px <= 40) line_h = line_h * 5 / 4;
     int y = y_top;
     int lines = 0;
     const char* p = s;

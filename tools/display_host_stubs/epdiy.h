@@ -15,3 +15,6 @@ void epd_clear(void);
 void epd_lcd_set_prefill_lines(int lines);
 int epd_width(void);
 int epd_height(void);
+/// 与 epdiy 的 EpdRotation 同序。/ Same order as epdiy's EpdRotation.
+enum EpdRotation { EPD_ROT_LANDSCAPE = 0, EPD_ROT_PORTRAIT = 1, EPD_ROT_INVERTED_LANDSCAPE = 2, EPD_ROT_INVERTED_PORTRAIT = 3 };
+enum EpdRotation epd_get_rotation(void);

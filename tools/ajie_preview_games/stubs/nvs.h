@@ -5,6 +5,11 @@
 #include <string.h>
 #include "esp_err.h"
 typedef uint32_t nvs_handle_t;
+#ifndef ESP_ERR_NVS_NOT_ENOUGH_SPACE
+#define ESP_ERR_NVS_NOT_ENOUGH_SPACE 0x110e
+#define ESP_ERR_NVS_PAGE_FULL 0x110c
+#define ESP_ERR_NVS_NO_FREE_PAGES 0x110d
+#endif
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 esp_err_t nvs_open(const char* ns, int mode, nvs_handle_t* h);

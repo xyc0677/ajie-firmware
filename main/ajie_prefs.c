@@ -10,6 +10,8 @@
 
 #include <string.h>
 
+#include "ajie_nvs_schema.h"
+#include "ajie_reliability.h"
 #include "ajie_ui.h"
 #include "ajie_userdata.h"
 #include "book_image.h"
@@ -34,15 +36,25 @@ static uint16_t s_ov_idx;                     ///< 透明图片顺序下标 / Tr
 static uint8_t s_shelf_view;     ///< 书架视图 / Shelf view
 static uint8_t s_pwr_turn = 1;
 static uint8_t s_touch_catch = 0;  ///< 刷屏时补发点按（实验，默认关）/ replay taps made during a push (experiment, off)
+static uint8_t s_smart_refresh = 1;  ///< 智能刷新（按内容选刷法与区域，默认开）/ smart present (default on)
+static uint8_t s_idle_settle = 0;    ///< 静置整理（默认关）/ idle settle (default off)
 static uint8_t s_img_dither = 0;   ///< 图片抖动 0 Bayer4 1 Bayer8 2 蓝噪声 / Image dither
 static uint8_t s_img_gamma = 1;    ///< 图片灰阶曲线档 / Image gray curve step
 static uint8_t s_img_levels = 1;   ///< 图片自动色阶 / Image auto levels
 static uint8_t s_deghost = 0;   ///< 去残影 0 关 1 墨迹附近 2 整屏 / Deghost 0 off 1 near ink 2 whole
 static uint8_t s_night;          ///< 夜间模式（全局反色）/ Night mode (global invert)   ///< 阅读时电源键翻页 / Power key turns pages while reading
 static char s_shelf_dir[96];     ///< 指定的书架目录（空 = 无）/ Custom shelf folder (empty = none)
-static uint8_t s_home = AJ_HOME_STATS;
+// 首页默认（schema 2 起）：只有“在读”卡；小组件由用户在“首页卡片组”里自己加。老用户没明确设置过的按老缺省固定（见 migrate_user）。
+// Home default (from schema 2): the reading card only; widgets are added by the user in "Home card deck". Old users who never
+// chose keep the old default (see migrate_user).
+#define HOME_WIDGET_DEFAULT AJ_HOME_RECENT
+#define HOME_WIDGET_OLD_DEFAULT AJ_HOME_STATS
+#define AJ_PREFS_SCHEMA 2
+static uint8_t s_home = HOME_WIDGET_DEFAULT;
+static uint8_t s_lean;  ///< 精简模式：应用页只留阅读相关（整机设置，默认关）/ Lean mode: the apps page keeps reading-related apps only (device-wide, default off)
 // 首页卡片组：哪些小组件出现在首页的卡片组里（位 = aj_home_widget_t，按用户存）。/ Home card deck: which widgets appear (bit = aj_home_widget_t, per user).
-#define HOME_CARDS_DEFAULT ((1u << AJ_HOME_STATS) | (1u << AJ_HOME_CALENDAR) | (1u << AJ_HOME_POEM) | (1u << AJ_HOME_WEATHER) | (1u << AJ_HOME_COUNTDOWN))
+#define HOME_CARDS_OLD_DEFAULT ((1u << AJ_HOME_STATS) | (1u << AJ_HOME_CALENDAR) | (1u << AJ_HOME_POEM) | (1u << AJ_HOME_WEATHER) | (1u << AJ_HOME_COUNTDOWN))
+#define HOME_CARDS_DEFAULT 0u
 static uint32_t s_home_cards = HOME_CARDS_DEFAULT;
 static uint8_t s_auto_time = 1;
 static int16_t s_tz_min = 480;   ///< 本地时区偏移（分钟）/ Local UTC offset in minutes
@@ -64,21 +76,69 @@ static esp_err_t open_for(const char* key, int mode, nvs_handle_t* h) {
     return user_key(key) ? ajie_user_nvs_open(NS, mode, h) : nvs_open(NS, mode, h);
 }
 
+// 写 NVS：写前先过余量护栏；满了就清理旧记录后重试一次，设置不会因为存储满而悄悄丢掉。
+// NVS write: pass the headroom guard first; when full, clean old records and retry once so a setting is never silently lost.
+static bool nvs_full_err(esp_err_t e) {
+    return e == ESP_ERR_NVS_NOT_ENOUGH_SPACE || e == ESP_ERR_NVS_PAGE_FULL || e == ESP_ERR_NVS_NO_FREE_PAGES;
+}
+
 static void put(const char* key, uint8_t v) {
+    ajie_rel_nvs_guard();
     nvs_handle_t h;
     if (open_for(key, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u8(h, key, v);
-    nvs_commit(h);
+    esp_err_t e = nvs_set_u8(h, key, v);
+    if (nvs_full_err(e)) {
+        (void)ajie_rel_nvs_cleanup();
+        e = nvs_set_u8(h, key, v);
+    }
+    if (e == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+/* ---- 键版本迁移 / Key schema migration ----
+ * 用户命名空间的探测键：只要有一个存在，就说明这是老设备（用户写过设置）。
+ * Probe keys of the per-user namespace: if one exists this is an old device (the user wrote settings). */
+static bool user_ns_existing(nvs_handle_t h) {
+    static const char* const probe[] = { "saver", "sort", "clock", "home", "homecards", "ticon", "tdeco", "tclk", "tpoem", "tpack",
+                                         "sleep", "wr_ok", "txt_clr", "kturn", "refresh3", "tz", "tzauto" };
+    for (unsigned i = 0; i < sizeof(probe) / sizeof(probe[0]); i++) {
+        size_t n = 0;
+        uint8_t v8;
+        uint32_t v32;
+        if (nvs_get_u8(h, probe[i], &v8) == ESP_OK || nvs_get_u32(h, probe[i], &v32) == ESP_OK ||
+            nvs_get_blob(h, probe[i], NULL, &n) == ESP_OK)
+            return true;
+    }
+    return false;
+}
+
+// schema 1 -> 2：首页默认改成只有“在读”卡。老设备上没明确设置过“首页组件 / 首页卡片组”的，按老缺省写下来，外观不变。
+// schema 1 -> 2: the home default became the reading card only. On an old device that never set "home widget / card deck",
+// write the old defaults down so nothing changes for that user.
+static void migrate_user(nvs_handle_t h, int from, int to, bool existing) {
+    if (from == 1 && to == 2 && existing) {
+        uint8_t v;
+        uint32_t m;
+        if (nvs_get_u8(h, "home", &v) != ESP_OK) nvs_set_u8(h, "home", HOME_WIDGET_OLD_DEFAULT);
+        if (nvs_get_u32(h, "homecards", &m) != ESP_OK) nvs_set_u32(h, "homecards", HOME_CARDS_OLD_DEFAULT);
+    }
+}
+
+static void schema_user_ns(void) {
+    nvs_handle_t h;
+    if (ajie_user_nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    ajie_nvs_schema_run(h, AJ_PREFS_SCHEMA, migrate_user, user_ns_existing(h));
     nvs_close(h);
 }
 
 // 按用户的那部分：先回默认值再读，换用户时新用户没存过的项不会沿用上一个人的。
 // The per-user part: reset to defaults first so a new user does not inherit the previous one's values.
 static void load_user(void) {
+    schema_user_ns();  // 先迁移再读：老设备的首页缺省在这里固定 / migrate before reading: an old device's home default is frozen here
     s_saver = AJ_SAVER_COVER;
     s_sort = AJ_SORT_RECENT;
     s_clock = 0;
-    s_home = AJ_HOME_STATS;
+    s_home = HOME_WIDGET_DEFAULT;
     s_home_cards = HOME_CARDS_DEFAULT;
     s_icon_style = 0;
     s_deco = 1;
@@ -108,6 +168,15 @@ static void load_user(void) {
 
 void ajie_prefs_init(void) {
     load_user();
+    {
+        // 整机命名空间与默认用户共用 "ajie"：当前用户不是 0 时，这里补做默认用户那一份迁移。
+        // The device-wide namespace is also user 0's: when another user is active, run user 0's migration here.
+        nvs_handle_t gh;
+        if (nvs_open(NS, NVS_READWRITE, &gh) == ESP_OK) {
+            ajie_nvs_schema_run(gh, AJ_PREFS_SCHEMA, migrate_user, user_ns_existing(gh));
+            nvs_close(gh);
+        }
+    }
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) { ajie_prefs_apply_image(); return; }
     uint8_t v;
@@ -115,6 +184,7 @@ void ajie_prefs_init(void) {
         for (unsigned i = 0; i < sizeof(k_sleep_steps); i++) if (k_sleep_steps[i] == v) s_sleep_min = v;
     }
     if (nvs_get_u8(h, "wr_ok", &v) == ESP_OK) s_weread_ok = v ? 1 : 0;
+    if (nvs_get_u8(h, "lean", &v) == ESP_OK) s_lean = v ? 1 : 0;
     if (nvs_get_u8(h, "style", &v) == ESP_OK && v < 2) s_style = v;
     // refresh2：旧的 "refresh" 多半只是当时的默认“柔和”（页面级 GL16 约 0.47 s），换键让所有人先回到默认“流畅”
     // （DU 约 0.23 s），想要柔和/清晰仍可在设置里再选。/ The old "refresh" was mostly just the then-default Soft
@@ -132,6 +202,8 @@ void ajie_prefs_init(void) {
     { uint16_t w; if (nvs_get_u16(h, "ovidx", &w) == ESP_OK) s_ov_idx = w; }
     if (nvs_get_u8(h, "pwrturn", &v) == ESP_OK) s_pwr_turn = v ? 1 : 0;
     if (nvs_get_u8(h, "tcatch", &v) == ESP_OK) s_touch_catch = v ? 1 : 0;
+    if (nvs_get_u8(h, "smartrf", &v) == ESP_OK) s_smart_refresh = v ? 1 : 0;
+    if (nvs_get_u8(h, "settle", &v) == ESP_OK) s_idle_settle = v ? 1 : 0;
     if (nvs_get_u8(h, "imgdth", &v) == ESP_OK && v < 3) s_img_dither = v;
     if (nvs_get_u8(h, "imggam", &v) == ESP_OK && v < 5) s_img_gamma = v;
     if (nvs_get_u8(h, "imglvl", &v) == ESP_OK) s_img_levels = v ? 1 : 0;
@@ -206,14 +278,19 @@ const char* ajie_clock_style_name(int v) {
     return v >= 0 && v < 3 ? n[v] : "";
 }
 
+bool ajie_prefs_lean(void) { return s_lean != 0; }
+void ajie_prefs_set_lean(bool on) { s_lean = on ? 1 : 0; put("lean", s_lean); }
+
 uint32_t ajie_prefs_home_cards(void) { return s_home_cards; }
 void ajie_prefs_toggle_home_card(int w) {
     if (w < 0 || w >= AJ_HOME_COUNT) return;
     s_home_cards ^= 1u << w;
     nvs_handle_t h;
+    ajie_rel_nvs_guard();
     if (open_for("homecards", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u32(h, "homecards", s_home_cards);
-    nvs_commit(h);
+    esp_err_t e = nvs_set_u32(h, "homecards", s_home_cards);
+    if (nvs_full_err(e)) { (void)ajie_rel_nvs_cleanup(); e = nvs_set_u32(h, "homecards", s_home_cards); }
+    if (e == ESP_OK) nvs_commit(h);
     nvs_close(h);
 }
 
@@ -282,9 +359,13 @@ void ajie_prefs_reset(void) {
     s_ov_bg = 0; s_ov_pos = 0; s_ov_pick = 0; s_ov_idx = 0;
     s_pwr_turn = 1;
     s_touch_catch = 0;
+    s_smart_refresh = 1;
+    s_idle_settle = 0;
     s_shelf_view = 0;
     s_shelf_dir[0] = 0;
-    s_home = AJ_HOME_STATS;
+    s_lean = 0;
+    s_home = HOME_WIDGET_DEFAULT;
+    s_home_cards = HOME_CARDS_DEFAULT;
     s_auto_time = 1;
     s_icon_style = 0;
     s_deco = 1;
@@ -330,6 +411,10 @@ bool ajie_prefs_img_levels(void) { return s_img_levels != 0; }
 void ajie_prefs_set_img_levels(bool on) { s_img_levels = on ? 1 : 0; book_image_set_autolevel(on); put("imglvl", s_img_levels); }
 /// 把已存的图片显示设置推给绘制/解码层（启动时、恢复默认后）。/ Push the stored image settings to the draw/decode layers (boot, after a reset).
 void ajie_prefs_apply_image(void) { aj_set_img_dither(s_img_dither); aj_set_img_gamma(s_img_gamma); book_image_set_autolevel(s_img_levels); }
+bool ajie_prefs_smart_refresh(void) { return s_smart_refresh != 0; }
+void ajie_prefs_set_smart_refresh(bool on) { s_smart_refresh = on ? 1 : 0; put("smartrf", s_smart_refresh); }
+bool ajie_prefs_idle_settle(void) { return s_idle_settle != 0; }
+void ajie_prefs_set_idle_settle(bool on) { s_idle_settle = on ? 1 : 0; put("settle", s_idle_settle); }
 bool ajie_prefs_touch_catch(void) { return s_touch_catch != 0; }
 void ajie_prefs_set_touch_catch(bool on) { s_touch_catch = on ? 1 : 0; put("tcatch", s_touch_catch); }
 bool ajie_prefs_pwr_turn(void) { return s_pwr_turn != 0; }

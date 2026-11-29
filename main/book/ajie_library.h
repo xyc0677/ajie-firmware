@@ -28,12 +28,15 @@ typedef struct {
     char path[BOOK_STORE_PATH_MAX];
     char title[120];
     char author[64];
+    char series[64];     ///< 系列（calibre:series），可空 / Series, may be empty
+    char publisher[48];  ///< 出版社，可空 / Publisher, may be empty
     uint32_t size;
     uint32_t recent;   ///< 最近打开时间（秒），没读过为 0 / Last opened (seconds), 0 if never
     uint32_t added;    ///< 文件修改时间（秒，近似“加入时间”）/ File mtime in seconds (approximates when it was added)
     uint8_t pct;       ///< 阅读进度百分比 / Reading percent
     bool has_progress;
-    bool epub;
+    bool epub;         ///< 有书名/作者/封面元数据可读（EPUB、MOBI、FB2）/ Has title/author/cover metadata (EPUB, MOBI, FB2)
+    uint8_t fmt;       ///< book_format_t，角标用 / book_format_t, for the badge
     bool meta_ready;   ///< 书名作者已从 OPF 或缓存读到 / Title and author resolved from OPF or cache
 } aj_book_t;
 

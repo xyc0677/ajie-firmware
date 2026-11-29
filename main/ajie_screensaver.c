@@ -30,6 +30,7 @@
 #include "ajie_stats.h"
 #include "ajie_ui.h"
 #include "book_epub.h"
+#include "book_source.h"
 #include "book_image.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -124,7 +125,7 @@ static void draw_cover_img(uint8_t* fb, const aj_book_t* b, EpdRect r) {
     if (b->epub) {
         uint8_t* data = NULL;
         size_t len = 0;
-        if (book_epub_info(b->path, NULL, 0, NULL, 0, &data, &len, IMG_MAX) == ESP_OK && data) {
+        if (book_any_info(b->path, NULL, 0, NULL, 0, &data, &len, IMG_MAX) == ESP_OK && data) {
             uint8_t* px = NULL;
             uint16_t w = 0, h = 0;
             if (book_image_decode(data, len, 648u * 1000u, &px, &w, &h) && px) {

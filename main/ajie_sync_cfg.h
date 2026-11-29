@@ -44,6 +44,10 @@ bool ajie_kosync_auto(void);
 void ajie_kosync_set_auto(bool on);
 /// 书籍标识：0 文件内容局部 MD5（与 KOReader 一致），1 文件名 MD5。/ Document id: 0 partial content MD5, 1 filename MD5.
 int ajie_kosync_id_mode(void);
+/// 开书时别的设备的进度更新（比本机新）怎么处理：0 询问（默认）1 自动跳转 2 忽略。
+/// What to do on open when another device holds a newer position: 0 ask (default), 1 jump automatically, 2 ignore.
+int ajie_kosync_conflict_mode(void);
+void ajie_kosync_set_conflict_mode(int mode);
 /// WebDAV 备份目录（相对 WebDAV 地址），默认 AJie。/ WebDAV backup folder relative to the address, default AJie.
 void ajie_dav_backup_dir(char* out, size_t cap);
 

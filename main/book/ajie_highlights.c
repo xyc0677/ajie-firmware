@@ -468,6 +468,20 @@ static bool same_word(const char* line, const char* word) {
     return line[n] == '\t' || line[n] == '\n' || line[n] == '\r' || line[n] == 0;
 }
 
+bool ajie_vocab_has(const char* word) {
+    if (!word || !word[0]) return false;
+    FILE* f = fopen(AJW_DIR "/" AJ_VOCAB_FILE, "rb");
+    if (!f) return false;
+    char* line = ps_alloc(2048);
+    bool has = false;
+    while (line && fgets(line, 2048, f)) {
+        if (line[0] != '#' && same_word(line, word)) { has = true; break; }
+    }
+    free(line);
+    fclose(f);
+    return has;
+}
+
 esp_err_t ajie_vocab_add(const char* word, const char* phon, const char* mean, const char* note) {
     if (!word || !word[0]) return ESP_ERR_INVALID_ARG;
     mkdir(AJW_DIR, 0775);

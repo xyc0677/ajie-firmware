@@ -31,12 +31,14 @@
 #include "app_transfer.h"
 #include "app_registry.h"
 #include "esp_app_desc.h"
+#include "esp_timer.h"
 #include "read_pico_sd.h"
 #include "read_pico_transfer.h"
 #include "settings.h"
 #include "sleep.h"
 #include "ttf_font.h"
 #include "ui_gesture.h"
+#include "ajie_i18n.h"
 #include "ajie_overlay.h"
 #include "display.h"
 #include "ui_kit.h"
@@ -59,8 +61,12 @@ typedef enum {
     I_DEGHOST,  // AJie 去残影 / AJie deghost
     I_NIGHT,  // AJie 夜间模式（全局反色）/ AJie night mode (global invert)
     I_FR_MODE, I_FR_STYLE,  // AJie 图片锁屏：换图方式、样式 / AJie picture lock: pick mode, style
+    I_SMART, I_SETTLE, I_GRAYCAL,  // AJie 智能刷新、静置整理、灰阶条校准 / AJie smart present, idle settle, gray-ramp calibration
     I_IMG_DITHER, I_IMG_GAMMA, I_IMG_LEVELS,  // AJie 图片显示：抖动、灰阶曲线、自动色阶 / AJie image display: dither, gray curve, auto levels
     I_OV_BG, I_OV_POS, I_OV_PICK,  // AJie 透明图片屏保：背景、位置、换图 / AJie transparent-picture saver: background, position, pick
+    I_ADV, I_LEAN,  // AJie 高级设置入口、精简模式 / AJie advanced-settings entry, lean mode
+    I_NVS, I_NVSCLEAN,  // AJie 设备存储空间（NVS）与一键清理 / AJie device storage (NVS) and one-tap clean
+    I_LANG, I_UISIZE, I_ONBOARD,  // AJie 语言、界面大小、新手引导 / AJie language, UI size, first-run guide
     I_COUNT,
 } item_id_t;
 
@@ -70,50 +76,71 @@ static const char* const k_gamma_names[5] = { "不调整", "轻微加深（默�
 typedef enum { K_VALUE, K_LINK, K_SWITCH, K_ACTION } kind_t;
 
 typedef struct { item_id_t id; aj_icon_t icon; const char* label; kind_t kind; } item_t;
-typedef struct { const char* title; item_t items[12]; int n; } group_t;
+// adv = 0：常用页；adv = 1：“高级设置”页。每组一句话说明画在组标题条里。
+// adv = 0: the common page; adv = 1: the "Advanced settings" page. A one-line note per group is drawn in the title bar.
+typedef struct { const char* title; const char* desc; uint8_t adv; item_t items[12]; int n; } group_t;
 
 static const group_t k_groups[] = {
-    { "显示", { { I_CLOCK, AJ_ICON_DIAL, "时钟样式", K_VALUE }, { I_TZ, AJ_ICON_CLOCK, "时区", K_VALUE }, { I_HOMEW, AJ_ICON_WIDGETS, "首页组件", K_VALUE },
-               { I_HOMECARDS, AJ_ICON_WIDGETS, "首页卡片组", K_VALUE },
-               { I_SAVER, AJ_ICON_SCREENSAVER, "屏保", K_VALUE }, { I_REFMODE, AJ_ICON_REFRESH, "刷新方式", K_VALUE },
-               { I_TXTCLR, AJ_ICON_FONT, "文字清晰度", K_VALUE } }, 7 },
-    { "图片", { { I_IMG_DITHER, AJ_ICON_SCREENSAVER, "图片抖动", K_VALUE }, { I_IMG_GAMMA, AJ_ICON_SCREENSAVER, "灰阶曲线", K_VALUE },
-               { I_IMG_LEVELS, AJ_ICON_SCREENSAVER, "图片自动色阶", K_SWITCH } }, 3 },
-    { "用户与安全", { { I_USERS, AJ_ICON_USER, "用户", K_LINK }, { I_KIDMODE, AJ_ICON_USER, "儿童模式", K_LINK },
-                    { I_SECURITY, AJ_ICON_LOCK, "密码与安全", K_LINK } }, 3 },
-    { "主题", { { I_TH_ICON, AJ_ICON_APPS, "图标风格", K_VALUE }, { I_TH_DECO, AJ_ICON_WIDGETS, "装饰密度", K_VALUE },
-               { I_TH_CLOCK, AJ_ICON_CLOCK, "首页时钟", K_VALUE }, { I_TH_POEM, AJ_ICON_WEREAD, "开机诗句", K_VALUE },
-               { I_TH_PACK, AJ_ICON_SCREENSAVER, "屏保图片包", K_VALUE },
-               { I_FR_MODE, AJ_ICON_SCREENSAVER, "图片锁屏换图", K_VALUE }, { I_FR_STYLE, AJ_ICON_SCREENSAVER, "图片锁屏样式", K_VALUE },
-               { I_OV_BG, AJ_ICON_SCREENSAVER, "透明图片背景", K_VALUE }, { I_OV_POS, AJ_ICON_SCREENSAVER, "透明图片位置", K_VALUE },
-               { I_OV_PICK, AJ_ICON_SCREENSAVER, "透明图片换图", K_VALUE } }, 10 },
-    { "阅读", { { I_FONT, AJ_ICON_FONT, "字体", K_LINK }, { I_SIZE, AJ_ICON_TEXTSIZE, "正文字号", K_VALUE },
-               { I_ANIM, AJ_ICON_LIBRARY, "开书动画", K_SWITCH }, { I_KEYTURN, AJ_ICON_CHEVRON, "阅读时按键翻页", K_SWITCH },
-               { I_PWRTURN, AJ_ICON_CHEVRON, "电源键翻页", K_SWITCH },
-               { I_SHAKE, AJ_ICON_SHAKE, "晃动翻页", K_SWITCH } }, 6 },
-    { "电源", { { I_AUTO, AJ_ICON_CLOCK, "自动休眠", K_VALUE }, { I_SLEEPMODE, AJ_ICON_SLEEP, "休眠方式", K_VALUE },
-               { I_PICKUP, AJ_ICON_POWER, "拿起唤醒", K_SWITCH }, { I_LOWBAT, AJ_ICON_POWER, "低电量省电", K_SWITCH },
-               { I_NIGHT, AJ_ICON_SLEEP, "夜间模式（反色）", K_SWITCH },
-               { I_DEGHOST, AJ_ICON_SCREENSAVER, "去残影（不闪）", K_SWITCH },
-               { I_TCATCH, AJ_ICON_CHEVRON, "刷屏时补发点按（实验）", K_SWITCH } }, 7 },
-    { "效率", { { I_FX_FOCUS, AJ_ICON_TIMER, "番茄专注时长", K_VALUE }, { I_FX_BREAK, AJ_ICON_TIMER, "番茄休息时长", K_VALUE },
-               { I_FX_DND, AJ_ICON_SLEEP, "夜间勿扰", K_VALUE }, { I_FX_OFF, AJ_ICON_POWER, "定时关机", K_VALUE },
-               { I_FX_ON, AJ_ICON_POWER, "定时开机", K_VALUE } }, 5 },
-    { "网络与账号", { { I_WIFI, AJ_ICON_WIFI, "Wi-Fi", K_LINK }, { I_TRANSFER, AJ_ICON_TRANSFER, "传书", K_LINK },
-                    { I_TIME, AJ_ICON_CLOCK, "联网自动对时", K_SWITCH }, { I_WEREAD, AJ_ICON_WEREAD, "微信读书", K_LINK },
-                    { I_LOGOUT, AJ_ICON_USER, "退出微信读书", K_ACTION },
-                    { I_NETDIAG, AJ_ICON_WIFI, "网络诊断", K_LINK } }, 6 },
-    { "阅读统计", { { I_STATS, AJ_ICON_CHART, "查看统计", K_LINK }, { I_GOAL, AJ_ICON_CLOCK, "每日目标", K_VALUE },
-                   { I_ACHPOP, AJ_ICON_CHECK, "成就弹窗", K_SWITCH }, { I_STATS_RESET, AJ_ICON_TRASH, "清空统计", K_ACTION } }, 4 },
-    { "维护", { { I_REFRESH, AJ_ICON_REFRESH, "整屏刷新", K_ACTION } }, 1 },
-    { "存储", { { I_STORAGE, AJ_ICON_STORAGE, "存储卡", K_LINK }, { I_COVERS, AJ_ICON_TRASH, "清理封面缓存", K_ACTION } }, 2 },
-    { "系统", { { I_ABOUT, AJ_ICON_INFO, "关于本机", K_LINK }, { I_SELFTEST, AJ_ICON_CHECK, "设备自检", K_LINK },
-               { I_RESET, AJ_ICON_REFRESH, "恢复默认设置", K_ACTION }, { I_UPDATE, AJ_ICON_REFRESH, "固件更新", K_LINK },
-               { I_DIAG, AJ_ICON_CHECK, "诊断与恢复", K_LINK }, { I_SYSX, AJ_ICON_APPS, "系统功能", K_LINK } }, 6 },
+    /* ---- 常用 / Common ---- */
+    { "阅读与屏幕", "字体、字号、刷新与屏保", 0,
+      { { I_FONT, AJ_ICON_FONT, "字体", K_LINK }, { I_SIZE, AJ_ICON_TEXTSIZE, "正文字号", K_VALUE },
+        { I_REFMODE, AJ_ICON_REFRESH, "刷新方式", K_VALUE }, { I_NIGHT, AJ_ICON_SLEEP, "夜间模式（反色）", K_SWITCH },
+        { I_SAVER, AJ_ICON_SCREENSAVER, "屏保", K_VALUE } }, 5 },
+    { "休眠", "多久休眠，怎么休眠", 0,
+      { { I_AUTO, AJ_ICON_CLOCK, "自动休眠", K_VALUE }, { I_SLEEPMODE, AJ_ICON_SLEEP, "休眠方式", K_VALUE } }, 2 },
+    { "网络", "连网、传书与时区", 0,
+      { { I_WIFI, AJ_ICON_WIFI, "Wi-Fi", K_LINK }, { I_TRANSFER, AJ_ICON_TRANSFER, "传书", K_LINK },
+        { I_TZ, AJ_ICON_CLOCK, "时区", K_VALUE } }, 3 },
+    { "系统", "用户、更新与更多选项", 0,
+      { { I_LANG, AJ_ICON_INFO, "语言 / Language", K_VALUE }, { I_UISIZE, AJ_ICON_TEXTSIZE, "界面大小", K_VALUE },
+        { I_USERS, AJ_ICON_USER, "用户", K_LINK }, { I_UPDATE, AJ_ICON_REFRESH, "固件更新", K_LINK },
+        { I_ADV, AJ_ICON_APPS, "高级设置", K_LINK } }, 5 },
+    /* ---- 高级 / Advanced ---- */
+    { "精简", "只留阅读相关的应用", 1, { { I_LEAN, AJ_ICON_LIBRARY, "精简模式", K_SWITCH } }, 1 },
+    { "首页与外观", "首页卡片与文字清晰度", 1,
+      { { I_CLOCK, AJ_ICON_DIAL, "时钟样式", K_VALUE }, { I_HOMEW, AJ_ICON_WIDGETS, "首页组件", K_VALUE },
+        { I_HOMECARDS, AJ_ICON_WIDGETS, "首页卡片组", K_VALUE }, { I_TXTCLR, AJ_ICON_FONT, "文字清晰度", K_VALUE } }, 4 },
+    { "图片", "封面与插图的显示效果", 1,
+      { { I_IMG_DITHER, AJ_ICON_SCREENSAVER, "图片抖动", K_VALUE }, { I_IMG_GAMMA, AJ_ICON_SCREENSAVER, "灰阶曲线", K_VALUE },
+        { I_IMG_LEVELS, AJ_ICON_SCREENSAVER, "图片自动色阶", K_SWITCH }, { I_GRAYCAL, AJ_ICON_SCREENSAVER, "灰阶条校准", K_LINK } }, 4 },
+    { "主题", "图标、装饰与屏保素材", 1,
+      { { I_TH_ICON, AJ_ICON_APPS, "图标风格", K_VALUE }, { I_TH_DECO, AJ_ICON_WIDGETS, "装饰密度", K_VALUE },
+        { I_TH_CLOCK, AJ_ICON_CLOCK, "首页时钟", K_VALUE }, { I_TH_POEM, AJ_ICON_WEREAD, "开机诗句", K_VALUE },
+        { I_TH_PACK, AJ_ICON_SCREENSAVER, "屏保图片包", K_VALUE },
+        { I_FR_MODE, AJ_ICON_SCREENSAVER, "图片锁屏换图", K_VALUE }, { I_FR_STYLE, AJ_ICON_SCREENSAVER, "图片锁屏样式", K_VALUE },
+        { I_OV_BG, AJ_ICON_SCREENSAVER, "透明图片背景", K_VALUE }, { I_OV_POS, AJ_ICON_SCREENSAVER, "透明图片位置", K_VALUE },
+        { I_OV_PICK, AJ_ICON_SCREENSAVER, "透明图片换图", K_VALUE } }, 10 },
+    { "阅读操作", "开书动画与翻页方式", 1,
+      { { I_ANIM, AJ_ICON_LIBRARY, "开书动画", K_SWITCH }, { I_KEYTURN, AJ_ICON_CHEVRON, "阅读时按键翻页", K_SWITCH },
+        { I_PWRTURN, AJ_ICON_CHEVRON, "电源键翻页", K_SWITCH }, { I_SHAKE, AJ_ICON_SHAKE, "晃动翻页", K_SWITCH } }, 4 },
+    { "电源与刷新", "唤醒、省电与残影", 1,
+      { { I_PICKUP, AJ_ICON_POWER, "拿起唤醒", K_SWITCH }, { I_LOWBAT, AJ_ICON_POWER, "低电量省电", K_SWITCH },
+        { I_DEGHOST, AJ_ICON_SCREENSAVER, "去残影（不闪）", K_SWITCH }, { I_SMART, AJ_ICON_REFRESH, "智能刷新", K_SWITCH },
+        { I_SETTLE, AJ_ICON_REFRESH, "静置整理（不闪）", K_SWITCH },
+        { I_TCATCH, AJ_ICON_CHEVRON, "刷屏时补发点按（实验）", K_SWITCH } }, 6 },
+    { "效率", "番茄钟与定时开关机", 1,
+      { { I_FX_FOCUS, AJ_ICON_TIMER, "番茄专注时长", K_VALUE }, { I_FX_BREAK, AJ_ICON_TIMER, "番茄休息时长", K_VALUE },
+        { I_FX_DND, AJ_ICON_SLEEP, "夜间勿扰", K_VALUE }, { I_FX_OFF, AJ_ICON_POWER, "定时关机", K_VALUE },
+        { I_FX_ON, AJ_ICON_POWER, "定时开机", K_VALUE } }, 5 },
+    { "账号", "微信读书、对时与诊断", 1,
+      { { I_TIME, AJ_ICON_CLOCK, "联网自动对时", K_SWITCH }, { I_WEREAD, AJ_ICON_WEREAD, "微信读书", K_LINK },
+        { I_LOGOUT, AJ_ICON_USER, "退出微信读书", K_ACTION }, { I_NETDIAG, AJ_ICON_WIFI, "网络诊断", K_LINK } }, 4 },
+    { "用户与安全", "儿童模式与密码", 1,
+      { { I_KIDMODE, AJ_ICON_USER, "儿童模式", K_LINK }, { I_SECURITY, AJ_ICON_LOCK, "密码与安全", K_LINK } }, 2 },
+    { "阅读统计", "统计、目标与成就", 1,
+      { { I_STATS, AJ_ICON_CHART, "查看统计", K_LINK }, { I_GOAL, AJ_ICON_CLOCK, "每日目标", K_VALUE },
+        { I_ACHPOP, AJ_ICON_CHECK, "成就弹窗", K_SWITCH }, { I_STATS_RESET, AJ_ICON_TRASH, "清空统计", K_ACTION } }, 4 },
+    { "存储", "存储卡与设备存储空间", 1,
+      { { I_STORAGE, AJ_ICON_STORAGE, "存储卡", K_LINK }, { I_COVERS, AJ_ICON_TRASH, "清理封面缓存", K_ACTION },
+        { I_NVS, AJ_ICON_STORAGE, "设备存储空间", K_ACTION }, { I_NVSCLEAN, AJ_ICON_TRASH, "清理存储空间", K_ACTION } }, 4 },
+    { "维护", "刷新、自检与恢复", 1,
+      { { I_REFRESH, AJ_ICON_REFRESH, "整屏刷新", K_ACTION }, { I_ONBOARD, AJ_ICON_CHECK, "新手引导", K_LINK }, { I_ABOUT, AJ_ICON_INFO, "关于本机", K_LINK },
+        { I_SELFTEST, AJ_ICON_CHECK, "设备自检", K_LINK }, { I_DIAG, AJ_ICON_CHECK, "诊断与恢复", K_LINK },
+        { I_SYSX, AJ_ICON_APPS, "系统功能", K_LINK }, { I_RESET, AJ_ICON_REFRESH, "恢复默认设置", K_ACTION } }, 7 },
 };
 #define GROUPS ((int)(sizeof(k_groups) / sizeof(k_groups[0])))
 
-#define ROW_H 92
+#define ROW_H (aj_ui_large() ? 108 : 92)
 #define GROUP_GAP 18
 #define GROUP_TITLE 56
 #define PROFILE_H 150
@@ -121,12 +148,15 @@ static const group_t k_groups[] = {
 
 static int s_page;
 static int s_pages;
+static bool s_adv;        ///< 当前显示“高级设置”页 / The "Advanced settings" page is showing
+static bool s_keep_adv;   ///< 刚打开了子页，回来时留在高级页 / A sub-page was just opened; coming back stays on the advanced page
+static int64_t s_exit_us; ///< 上次离开设置页的时间 / When the settings page was last left
 static EpdRect s_hit[I_COUNT];
 static item_id_t s_confirm = I_COUNT;
 static char s_toast[64];
 
-// 按行排版：一页放不下的组接到下一页（标题加“续”），每页都排到底；最后一页行高略放大。
-// Row flow: a group that does not fit continues on the next page ("续" title), so every page fills
+// 按行排版：一页放不下的组接到下一页（标题不变），每页都排到底；最后一页行高略放大。
+// Row flow: a group that does not fit continues on the next page (same title), so every page fills
 // to the bottom; the last page's rows are slightly taller.
 #define MAX_SEGS (GROUPS * 2 + 8)
 #define MAX_PAGES 12
@@ -135,12 +165,13 @@ static seg_t s_seg[MAX_SEGS];
 static int s_nseg;
 static int s_row_h[MAX_PAGES];
 
-static int page_top(int page) { return AJ_BODY_TOP + (page == 0 ? PROFILE_H + GROUP_GAP : 0); }
+static int page_top(int page) { return AJ_BODY_TOP + (page == 0 && !s_adv ? PROFILE_H + GROUP_GAP : 0); }
 
 static void paginate(void) {
     int page = 0, y = page_top(0);
     s_nseg = 0;
     for (int g = 0; g < GROUPS; g++) {
+        if ((k_groups[g].adv != 0) != s_adv) continue;
         int r = 0;
         while (r < k_groups[g].n) {
             // 标题加至少一行放不下就换页。/ New page when the title plus one row does not fit.
@@ -189,11 +220,14 @@ static bool switch_on(item_id_t id) {
         case I_PWRTURN: return ajie_prefs_pwr_turn();
         case I_NIGHT: return ajie_prefs_night();
         case I_DEGHOST: return ajie_prefs_deghost() != 0;
+        case I_SMART: return ajie_prefs_smart_refresh();
+        case I_SETTLE: return ajie_prefs_idle_settle();
         case I_IMG_LEVELS: return ajie_prefs_img_levels();
         case I_PICKUP: return app_settings_pickup_wake();
         case I_TIME: return ajie_prefs_auto_time();
         case I_LOWBAT: return ajie_rel_lowbat_saver();
         case I_TCATCH: return ajie_prefs_touch_catch();
+        case I_LEAN: return ajie_prefs_lean();
         default: return false;
     }
 }
@@ -242,17 +276,19 @@ static void value_of(item_id_t id, char* v, size_t n) {
         case I_TZ: {
             char z[16];
             ajie_tz_name(ajie_prefs_tz_offset_min(), z, sizeof(z));
-            if (ajie_prefs_tz_auto()) snprintf(v, n, "自动 · %s", z); else snprintf(v, n, "%s", z);
+            if (ajie_prefs_tz_auto()) snprintf(v, n, aj_tr("自动 · %s"), z); else snprintf(v, n, "%s", z);
             break;
         }
-        case I_HOMEW: snprintf(v, n, "%s", ajie_home_widget_name(ajie_prefs_home_widget())); break;
+        case I_HOMEW: snprintf(v, n, "%s", ajie_prefs_home_widget() == AJ_HOME_RECENT ? "仅在读卡" : ajie_home_widget_name(ajie_prefs_home_widget())); break;
         case I_HOMECARDS: {
             const uint32_t m = ajie_prefs_home_cards() | (1u << ajie_prefs_home_widget());
             int c = 0;
             for (int i = 0; i < AJ_HOME_COUNT; i++) if ((m >> i) & 1 && i != AJ_HOME_RECENT) c++;
-            snprintf(v, n, "%d 张", c);
+            snprintf(v, n, aj_tr("%d 张"), c);
             break;
         }
+        case I_LANG: snprintf(v, n, "%s", ajie_i18n_lang_name(ajie_i18n_lang())); break;
+        case I_UISIZE: snprintf(v, n, "%s", ajie_i18n_ui_large() ? "大" : "标准"); break;
         case I_SAVER: snprintf(v, n, "%s", ajie_saver_name(ajie_prefs_saver())); break;
         case I_FR_MODE: {
             static const char* const m[3] = { "随机一张", "按顺序", "固定" };
@@ -269,7 +305,7 @@ static void value_of(item_id_t id, char* v, size_t n) {
             break;
         }
         case I_OV_PICK: snprintf(v, n, "%s", ajie_prefs_overlay_pick() ? "按顺序" : "随机一张"); break;
-        case I_GOAL: snprintf(v, n, "%d 分钟", ajie_stats_goal_min()); break;
+        case I_GOAL: snprintf(v, n, aj_tr("%d 分钟"), ajie_stats_goal_min()); break;
         case I_REFMODE: {
             static const char* const names[3] = { "清晰（换页闪一下）", "柔和（不闪）", "流畅（最快）" };
             snprintf(v, n, "%s", names[ajie_prefs_refresh() % 3]);
@@ -284,7 +320,7 @@ static void value_of(item_id_t id, char* v, size_t n) {
         case I_SIZE: snprintf(v, n, "%d", app_settings_book_px()); break;
         case I_AUTO: {
             int m = ajie_prefs_auto_sleep_min();
-            if (m) snprintf(v, n, "%d 分钟", m); else snprintf(v, n, "从不");
+            if (m) snprintf(v, n, aj_tr("%d 分钟"), m); else snprintf(v, n, "从不");
             break;
         }
         case I_SLEEPMODE: {
@@ -311,7 +347,7 @@ static void value_of(item_id_t id, char* v, size_t n) {
         case I_STORAGE: {
             read_pico_sd_info_t info = {0};
             if (read_pico_sd_get_info(&info) == ESP_OK && info.mounted && info.capacity_bytes)
-                snprintf(v, n, "已用 %u%%", (unsigned)((info.capacity_bytes - info.free_bytes) * 100 / info.capacity_bytes));
+                snprintf(v, n, aj_tr("已用 %u%%"), (unsigned)((info.capacity_bytes - info.free_bytes) * 100 / info.capacity_bytes));
             else snprintf(v, n, "%s", info.present ? "未挂载" : "未插卡");
             break;
         }
@@ -322,11 +358,21 @@ static void value_of(item_id_t id, char* v, size_t n) {
         case I_TH_ICON: case I_TH_DECO: case I_TH_CLOCK: case I_TH_POEM: case I_TH_PACK: theme_label(id, -1, v, n); break;
         case I_UPDATE: {
             char ver[24];
-            if (ajie_update_available(ver, sizeof(ver))) snprintf(v, n, "有新版本 %s", ver);
+            if (ajie_update_available(ver, sizeof(ver))) snprintf(v, n, aj_tr("有新版本 %s"), ver);
             else snprintf(v, n, "%s", esp_app_get_description()->version);
             break;
         }
         case I_DIAG: if (ajie_rel_safe_mode()) snprintf(v, n, "安全模式"); break;
+        case I_ADV: snprintf(v, n, "更多选项"); break;
+        case I_NVS: {
+            const int mf = ajie_rel_nvs_free_pct(), ef = ajie_rel_nvs_ext_free_pct();
+            char a[16] = "—", b[16] = "—";
+            if (mf >= 0) snprintf(a, sizeof(a), "%d%%", 100 - mf);
+            if (ef >= 0) snprintf(b, sizeof(b), "%d%%", 100 - ef);
+            snprintf(v, n, aj_tr("主 %s · 扩展 %s"), a, b);
+            break;
+        }
+        case I_NVSCLEAN: if (ajie_rel_nvs_free_pct() >= 0 && ajie_rel_nvs_free_pct() < AJ_NVS_LOW_PCT) snprintf(v, n, "建议清理"); break;
         default: break;
     }
     if (s_confirm == id) snprintf(v, n, "再点一次确认");
@@ -347,8 +393,8 @@ static void draw_profile(uint8_t* fb) {
     char line[96], sd[32] = "未插卡";
     read_pico_sd_info_t info = {0};
     if (read_pico_sd_get_info(&info) == ESP_OK && info.mounted && info.capacity_bytes)
-        snprintf(sd, sizeof(sd), "剩余 %.1f GB", info.free_bytes / 1073741824.0);
-    snprintf(line, sizeof(line), "小纸 Pico  ·  电量 %d%%%s  ·  %s", pct < 0 ? 0 : pct, chg ? "（充电）" : "", sd);
+        snprintf(sd, sizeof(sd), aj_tr("剩余 %.1f GB"), info.free_bytes / 1073741824.0);
+    snprintf(line, sizeof(line), aj_tr("小纸 Pico  ·  电量 %d%%%s  ·  %s"), pct < 0 ? 0 : pct, chg ? "（充电）" : "", sd);
     aj_text_fit_t(fb, c.x + 146, c.y + 92, c.width - 170, AJ_PX_TINY, line, false, 11, 0);
 }
 
@@ -356,10 +402,10 @@ static void settings_render(app_ctx_t* ctx, uint8_t* fb) {
     (void)ctx;
     ui_clear_page(fb);
     aj_status_bar(fb, true);
-    aj_header(fb, "设置", true, NULL);
+    aj_header(fb, s_adv ? "高级设置" : "设置", true, NULL);
     memset(s_hit, 0, sizeof(s_hit));
     int y = AJ_BODY_TOP;
-    if (s_page == 0) {
+    if (s_page == 0 && !s_adv) {
         draw_profile(fb);
         y += PROFILE_H + GROUP_GAP;
     }
@@ -371,7 +417,14 @@ static void settings_render(app_ctx_t* ctx, uint8_t* fb) {
         const int r0 = s_seg[sg].r0, n = s_seg[sg].r1 - r0;
         char title[48];
         snprintf(title, sizeof(title), "%s", gr->title);
-        y += aj_group_title(fb, AJ_MARGIN, y, AJ_W - 2 * AJ_MARGIN - (aj_style() == 0 ? 6 : 0), title);
+        const int title_y = y, title_w = AJ_W - 2 * AJ_MARGIN - (aj_style() == 0 ? 6 : 0);
+        y += aj_group_title(fb, AJ_MARGIN, y, title_w, title);
+        // 每组一句话说明，画在标题条里、标题右边。/ A one-line note per group, drawn inside the title bar to the right of the title.
+        if (gr->desc && gr->desc[0] && aj_style() == 0) {
+            const int dx = AJ_MARGIN + 16 + aj_text_w(AJ_PX_SMALL, title, true) + 22;
+            const int dw = AJ_MARGIN + title_w - 56 - dx;
+            if (dw > 60) aj_text_fit_t(fb, dx, title_y + (44 - AJ_PX_TINY) / 2 - 3, dw, AJ_PX_TINY, gr->desc, false, 15, 0);
+        }
         EpdRect card = { AJ_MARGIN, y, AJ_W - 2 * AJ_MARGIN, n * RH };
         aj_card(fb, card);
         for (int i = 0; i < n; i++) {
@@ -500,17 +553,18 @@ static void opt_label(item_id_t id, int i, char* out, size_t n) {
             if (i == 0) snprintf(out, n, "自动（跟随天气城市）");
             else ajie_tz_name(tz_at(i, NULL), out, (int)n);
             break;
-        case I_HOMEW: case I_HOMECARDS: snprintf(out, n, "%s", ajie_home_widget_name((aj_home_widget_t)i)); break;
+        case I_HOMECARDS: snprintf(out, n, "%s", ajie_home_widget_name((aj_home_widget_t)i)); break;
+        case I_HOMEW: snprintf(out, n, "%s", i == AJ_HOME_RECENT ? "仅在读卡（不加小组件）" : ajie_home_widget_name((aj_home_widget_t)i)); break;
         case I_SAVER: snprintf(out, n, "%s", ajie_saver_name((aj_saver_t)i)); break;
         case I_REFMODE: snprintf(out, n, "%s", refresh_names[i]); break;
         case I_TXTCLR: snprintf(out, n, "%s", clarity_names[i]); break;
         case I_SIZE: snprintf(out, n, "%d", 36 + i * 4); break;
         case I_AUTO:
-            if (k_sleep_min[i]) snprintf(out, n, "%d 分钟", k_sleep_min[i]);
+            if (k_sleep_min[i]) snprintf(out, n, aj_tr("%d 分钟"), k_sleep_min[i]);
             else snprintf(out, n, "从不");
             break;
         case I_SLEEPMODE: snprintf(out, n, "%s", sleep_mode_label((app_sleep_mode_t)i)); break;
-        case I_GOAL: snprintf(out, n, "%d 分钟", k_goals[i]); break;
+        case I_GOAL: snprintf(out, n, aj_tr("%d 分钟"), k_goals[i]); break;
         case I_FX_FOCUS: case I_FX_BREAK: case I_FX_DND: case I_FX_OFF: case I_FX_ON: ajie_fx_opt_label((aj_fx_opt_t)fx_of(id), i, out, (int)n); break;
         case I_TH_ICON: case I_TH_DECO: case I_TH_CLOCK: case I_TH_POEM: case I_TH_PACK: theme_label(id, i, out, n); break;
         case I_FR_MODE: {
@@ -619,8 +673,48 @@ static const char* item_label(item_id_t id) {
 #define PICK_TOP (AJ_BODY_TOP + 14)
 #define PICK_BOTTOM (AJ_H - 70)
 
+/* 折叠：屏保、首页组件这类选项很多，常用的排前面，其余收在“更多”里点开。
+ * Folding: savers and home widgets have many options; the common ones come first, the rest hide behind "More". */
+static const uint8_t k_saver_main[] = { AJ_SAVER_COVER, AJ_SAVER_RESUME, AJ_SAVER_POEM, AJ_SAVER_TICKET, AJ_SAVER_FRAME, AJ_SAVER_OVERLAY };
+static const uint8_t k_home_main[] = { AJ_HOME_RECENT, AJ_HOME_STATS, AJ_HOME_CALENDAR, AJ_HOME_POEM, AJ_HOME_WEATHER, AJ_HOME_TODO };
+static bool s_pick_more;  ///< “更多”已展开 / "More" is expanded
+
+static int fold_main(item_id_t id, const uint8_t** m) {
+    switch (id) {
+        case I_SAVER: *m = k_saver_main; return (int)sizeof(k_saver_main);
+        case I_HOMEW: case I_HOMECARDS: *m = k_home_main; return (int)sizeof(k_home_main);
+        default: *m = NULL; return 0;
+    }
+}
+static bool in_main(const uint8_t* m, int mn, int i) { for (int j = 0; j < mn; j++) if (m[j] == i) return true; return false; }
+// 显示行数：没有折叠 = 选项数；折叠 = 常用项 + “更多”行；展开 = 全部。/ Display rows: all options, or the common ones plus a "More" row, or all when expanded.
+static int pick_rows(void) {
+    const uint8_t* m;
+    const int mn = fold_main(s_pick, &m), n = opt_count(s_pick);
+    return (!mn || s_pick_more) ? n : mn + 1;
+}
+// 显示行 → 选项下标；-1 是“更多”行。/ Display row to option index; -1 is the "More" row.
+static int row_opt(int row) {
+    const uint8_t* m;
+    const int mn = fold_main(s_pick, &m);
+    if (!mn) return row;
+    if (row < mn) return m[row];
+    if (!s_pick_more) return -1;
+    int k = mn;
+    for (int i = 0; i < opt_count(s_pick); i++) {
+        if (in_main(m, mn, i)) continue;
+        if (k++ == row) return i;
+    }
+    return -1;
+}
+// 选项下标 → 显示行（没找到 -1）。/ Option index to display row (-1 when absent).
+static int opt_row(int opt) {
+    for (int r = 0; r < pick_rows(); r++) if (row_opt(r) == opt) return r;
+    return -1;
+}
+
 static int pick_per_page(void) { return (PICK_BOTTOM - PICK_TOP) / PICK_ROW; }
-static int pick_pages(void) { int n = opt_count(s_pick), pp = pick_per_page(); return n ? (n + pp - 1) / pp : 1; }
+static int pick_pages(void) { int n = pick_rows(), pp = pick_per_page(); return n ? (n + pp - 1) / pp : 1; }
 
 static void pick_render(app_ctx_t* ctx, uint8_t* fb) {
     (void)ctx;
@@ -628,7 +722,7 @@ static void pick_render(app_ctx_t* ctx, uint8_t* fb) {
     aj_status_bar(fb, true);
     aj_header(fb, item_label(s_pick), true, NULL);
     memset(s_pick_hit, 0, sizeof(s_pick_hit));
-    const int n = opt_count(s_pick), pp = pick_per_page(), pages = pick_pages();
+    const int n = pick_rows(), pp = pick_per_page(), pages = pick_pages();
     if (s_pick_page >= pages) s_pick_page = pages - 1;
     s_pick_first = s_pick_page * pp;
     s_pick_n = n - s_pick_first < pp ? n - s_pick_first : pp;
@@ -639,15 +733,18 @@ static void pick_render(app_ctx_t* ctx, uint8_t* fb) {
     aj_card(fb, card);
     const int cur = opt_current(s_pick);
     for (int k = 0; k < s_pick_n; k++) {
-        const int i = s_pick_first + k, ry = card.y + k * rh, cy = ry + rh / 2;
+        const int row = s_pick_first + k, ry = card.y + k * rh, cy = ry + rh / 2;
+        const int i = row_opt(row);
         char label[48];
-        opt_label(s_pick, i, label, sizeof(label));
-        const bool on = s_pick == I_HOMECARDS ? (((ajie_prefs_home_cards() | (1u << ajie_prefs_home_widget())) >> i) & 1) != 0 : i == cur;
+        if (i < 0) snprintf(label, sizeof(label), "更多选项…");
+        else opt_label(s_pick, i, label, sizeof(label));
+        const bool on = i < 0 ? false : s_pick == I_HOMECARDS ? (((ajie_prefs_home_cards() | (1u << ajie_prefs_home_widget())) >> i) & 1) != 0 : i == cur;
         if (on) aj_fill(fb, (EpdRect){ card.x + 3, ry + 3, card.width - 12, rh - 6 }, AJ_INK);
         aj_text_t(fb, card.x + 32, cy - AJ_PX_BODY / 2 - 3, AJ_PX_BODY, label, on, on ? 15 : AJ_T_INK, on ? 0 : 15);
         // 右侧方块单选标记。/ Square radio mark on the right.
         EpdRect box = { card.x + card.width - 6 - 24 - 36, cy - 18, 36, 36 };
-        if (on) { aj_fill(fb, box, AJ_WHITE); aj_fill(fb, (EpdRect){ box.x + 9, box.y + 9, 18, 18 }, AJ_INK); }
+        if (i < 0) aj_icon(fb, box.x, box.y - 2, AJ_ICON_CHEVRON, 40, AJ_INK, AJ_WHITE);  // “更多”行画箭头 / the "More" row shows a chevron
+        else if (on) { aj_fill(fb, box, AJ_WHITE); aj_fill(fb, (EpdRect){ box.x + 9, box.y + 9, 18, 18 }, AJ_INK); }
         else aj_round_stroke(fb, box, 0, 3, AJ_INK);
         if (k < s_pick_n - 1 && !on && (s_pick == I_HOMECARDS || i + 1 != cur)) aj_fill(fb, (EpdRect){ card.x + 32, ry + rh - 1, card.width - 76, 2 }, AJ_LINE);
         if (k < 16) s_pick_hit[k] = (EpdRect){ card.x, ry, card.width, rh };
@@ -660,7 +757,20 @@ static void pick_enter(app_ctx_t* ctx) {
     ui_menu_handle_set_enabled(false);
     // 进来时翻到当前选项所在的那页。/ Open on the page holding the current choice.
     const int cur = opt_current(s_pick);
-    s_pick_page = cur > 0 ? cur / pick_per_page() : 0;
+    // 当前选的不在常用项里就直接展开，别让人找不到。/ Expand at once when the current choice is not a common one, so it is never hidden.
+    s_pick_more = false;
+    {
+        const uint8_t* m;
+        const int mn = fold_main(s_pick, &m);
+        if (mn) {
+            if (s_pick == I_HOMECARDS) {
+                const uint32_t bits = ajie_prefs_home_cards() | (1u << ajie_prefs_home_widget());
+                for (int w = 0; w < AJ_HOME_COUNT; w++) if (((bits >> w) & 1) && !in_main(m, mn, w)) s_pick_more = true;
+            } else if (cur >= 0 && !in_main(m, mn, cur)) s_pick_more = true;
+        }
+    }
+    const int crow = s_pick == I_HOMECARDS ? -1 : opt_row(cur);
+    s_pick_page = crow > 0 ? crow / pick_per_page() : 0;
 }
 
 static void pick_exit(app_ctx_t* ctx) { (void)ctx; ui_menu_handle_set_enabled(true); }
@@ -678,7 +788,9 @@ static app_redraw_t pick_gesture(app_ctx_t* ctx, const ui_gesture_event_t* ev) {
     if (ui_rect_hit(aj_header_back_rect(), ev->x0, ev->y0)) { ctx->request_return = true; return APP_REDRAW_NONE; }
     for (int k = 0; k < s_pick_n && k < 16; k++) {
         if (!ui_rect_hit(s_pick_hit[k], ev->x0, ev->y0) || !ui_rect_hit(s_pick_hit[k], ev->x, ev->y)) continue;
-        opt_set(s_pick, s_pick_first + k);
+        const int oi = row_opt(s_pick_first + k);
+        if (oi < 0) { s_pick_more = true; return APP_REDRAW_PAGE; }  // 点“更多”：展开 / tap "More": expand
+        opt_set(s_pick, oi);
         if (s_pick == I_HOMECARDS) return APP_REDRAW_PAGE;  // 多选：留在本页 / multi-select: stay on this page
         // 选完回到设置页；刷新方式变了用整屏刷新回去。/ Back to settings; a refresh-mode change returns with a full refresh.
         if (s_pick == I_REFMODE || s_pick == I_TXTCLR || s_pick == I_TH_ICON || s_pick == I_TH_DECO) ctx->request_full = true;
@@ -749,6 +861,15 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
             break;
         }
         case I_HOMEW: ajie_prefs_cycle_home_widget(); break;
+        case I_LANG:
+            ajie_i18n_set_lang(ajie_i18n_lang() == AJ_LANG_EN ? AJ_LANG_ZH : AJ_LANG_EN);
+            return APP_REDRAW_FULL;  // 整页文字都变，整页重画 / every label changes, repaint the page
+        case I_UISIZE:
+            ajie_i18n_set_ui_large(!ajie_i18n_ui_large());
+            paginate();  // 行高变了，重排分页 / row height changed, repaginate
+            if (s_page >= s_pages) s_page = s_pages - 1;
+            return APP_REDRAW_FULL;
+        case I_ONBOARD: ctx->request_app = &app_ajie_onboard; return APP_REDRAW_NONE;
         case I_SAVER: ajie_prefs_set_saver((aj_saver_t)((ajie_prefs_saver() + 1) % AJ_SAVER_COUNT)); break;
         case I_REFRESH: return APP_REDRAW_CLEAN;
         case I_REFMODE: ajie_prefs_set_refresh((ajie_prefs_refresh() + 2) % 3); return APP_REDRAW_FULL;
@@ -781,7 +902,18 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
         }
         case I_PICKUP: app_settings_set_pickup_wake(!app_settings_pickup_wake()); break;
         case I_LOWBAT: ajie_rel_set_lowbat_saver(!ajie_rel_lowbat_saver()); break;
+        case I_SMART: ajie_prefs_set_smart_refresh(!ajie_prefs_smart_refresh()); break;
+        case I_SETTLE: ajie_prefs_set_idle_settle(!ajie_prefs_idle_settle()); break;
+        case I_GRAYCAL: ctx->request_app = &app_ajie_graycal; return APP_REDRAW_NONE;
         case I_TCATCH: ajie_prefs_set_touch_catch(!ajie_prefs_touch_catch()); break;
+        case I_LEAN: ajie_prefs_set_lean(!ajie_prefs_lean()); break;
+        case I_ADV: s_adv = true; s_page = 0; paginate(); return APP_REDRAW_PAGE;
+        case I_NVS: ajie_rel_nvs_guard(); snprintf(s_toast, sizeof(s_toast), "已更新存储空间"); break;
+        case I_NVSCLEAN: {
+            const int n = ajie_rel_nvs_cleanup();
+            snprintf(s_toast, sizeof(s_toast), aj_tr("已清理 %d 条旧记录"), n);
+            break;
+        }
         case I_UPDATE: ctx->request_app = &app_ajie_update; return APP_REDRAW_NONE;
         case I_DIAG: ctx->request_app = &app_ajie_safe; return APP_REDRAW_NONE;
         case I_SYSX: ctx->request_app = &app_ajie_sysx; return APP_REDRAW_NONE;
@@ -799,7 +931,7 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
             if (confirm(id)) { ajie_stats_reset(); snprintf(s_toast, sizeof(s_toast), "阅读统计已清空"); }
             break;
         case I_STORAGE: ctx->request_app = &app_sd; return APP_REDRAW_NONE;
-        case I_COVERS: snprintf(s_toast, sizeof(s_toast), "已清理 %d 个封面缓存", clear_covers()); break;
+        case I_COVERS: snprintf(s_toast, sizeof(s_toast), aj_tr("已清理 %d 个封面缓存"), clear_covers()); break;
         case I_ABOUT: ctx->request_app = &app_ajie_about; return APP_REDRAW_NONE;
         case I_USERS: ajie_guard_open_users(ctx); return APP_REDRAW_NONE;
         case I_KIDMODE: ajie_guard_open_kid(ctx); return APP_REDRAW_NONE;
@@ -813,9 +945,19 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
     return row_update(ctx, id, prev_confirm, had_toast);
 }
 
+static app_redraw_t activate_tracked(app_ctx_t* ctx, item_id_t id) {
+    const app_redraw_t r = activate(ctx, id);
+    // 打开了子页：回来时留在当前（可能是高级）页。/ A sub-page was opened: coming back stays on this (maybe advanced) page.
+    if (ctx->request_app != NULL) s_keep_adv = true;
+    return r;
+}
+
 static void settings_enter(app_ctx_t* ctx) {
     (void)ctx;
     ui_menu_handle_set_enabled(false);
+    // 从别处（首页、面板）进来看常用页；从子页回来留在原来的页。/ Entering from elsewhere shows the common page; returning from a sub-page keeps the page.
+    if (!(s_keep_adv && esp_timer_get_time() - s_exit_us < 60 * 1000000LL)) s_adv = false;
+    s_keep_adv = false;
     paginate();
     if (s_page >= s_pages) s_page = 0;
     s_confirm = I_COUNT;
@@ -824,6 +966,7 @@ static void settings_enter(app_ctx_t* ctx) {
 
 static void settings_exit(app_ctx_t* ctx) {
     (void)ctx;
+    s_exit_us = esp_timer_get_time();
     ui_menu_handle_set_enabled(true);
 }
 
@@ -833,14 +976,19 @@ static app_redraw_t settings_gesture(app_ctx_t* ctx, const ui_gesture_event_t* e
     if (ev->type == UI_GESTURE_SWIPE_L && s_page + 1 < s_pages) { s_page++; s_confirm = I_COUNT; return APP_REDRAW_PAGE; }
     if (ev->type == UI_GESTURE_SWIPE_R) {
         if (s_page > 0) { s_page--; return APP_REDRAW_PAGE; }
+        if (s_adv) { s_adv = false; s_page = 0; paginate(); return APP_REDRAW_PAGE; }  // 高级页先回常用页 / advanced goes back to the common page first
         ctx->request_return = true;
         return APP_REDRAW_NONE;
     }
     if (ev->type != UI_GESTURE_TAP) return APP_REDRAW_NONE;
-    if (ui_rect_hit(aj_header_back_rect(), ev->x0, ev->y0)) { ctx->request_return = true; return APP_REDRAW_NONE; }
+    if (ui_rect_hit(aj_header_back_rect(), ev->x0, ev->y0)) {
+        if (s_adv) { s_adv = false; s_page = 0; s_confirm = I_COUNT; paginate(); return APP_REDRAW_PAGE; }
+        ctx->request_return = true;
+        return APP_REDRAW_NONE;
+    }
     for (int i = 0; i < I_COUNT; i++) {
         if (s_hit[i].height && ui_rect_hit(s_hit[i], ev->x0, ev->y0) && ui_rect_hit(s_hit[i], ev->x, ev->y))
-            return activate(ctx, (item_id_t)i);
+            return activate_tracked(ctx, (item_id_t)i);
     }
     return APP_REDRAW_NONE;
 }

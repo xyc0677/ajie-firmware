@@ -90,6 +90,8 @@ void ajie_kosync_set_enabled(bool on) { set_u8("ks_on", on); }
 bool ajie_kosync_auto(void) { return get_u8("ks_auto", 1) != 0; }
 void ajie_kosync_set_auto(bool on) { set_u8("ks_auto", on); }
 int ajie_kosync_id_mode(void) { return get_u8("ks_id", 0) ? 1 : 0; }
+int ajie_kosync_conflict_mode(void) { int v = get_u8("ks_cf", 0); return v >= 0 && v <= 2 ? v : 0; }
+void ajie_kosync_set_conflict_mode(int mode) { if (mode >= 0 && mode <= 2) set_u8("ks_cf", mode); }
 
 void ajie_dav_backup_dir(char* out, size_t cap) {
     nvs_handle_t h;
@@ -246,6 +248,18 @@ void ajie_sync_settings_items(cJSON* a) {
         cJSON_AddStringToObject(x, "label", idl[i]);
         cJSON_AddItemToArray(opts, x);
     }
+    {
+        static const char* const cfl[] = { "询问", "自动跳转", "忽略" };
+        cJSON* cf = add_item(a, "ks_cf", "其他设备进度更新时", g, "enum");
+        cJSON_AddNumberToObject(cf, "value", ajie_kosync_conflict_mode());
+        cJSON* co = cJSON_AddArrayToObject(cf, "options");
+        for (int i = 0; i < 3; i++) {
+            cJSON* x = cJSON_CreateObject();
+            cJSON_AddNumberToObject(x, "value", i);
+            cJSON_AddStringToObject(x, "label", cfl[i]);
+            cJSON_AddItemToArray(co, x);
+        }
+    }
     for (int s = AJ_SRC_OPDS1; s <= AJ_SRC_DAV; s++) {
         ajie_sync_cfg_get((aj_src_t)s, c);
         g = k_src[s].group;
@@ -307,6 +321,10 @@ esp_err_t ajie_sync_settings_apply(cJSON* root) {
     if ((x = cJSON_GetObjectItem(root, "ks_id")) && cJSON_IsNumber(x)) {
         if (x->valueint != 0 && x->valueint != 1) err = ESP_ERR_INVALID_ARG;
         else set_u8("ks_id", x->valueint);
+    }
+    if ((x = cJSON_GetObjectItem(root, "ks_cf")) && cJSON_IsNumber(x)) {
+        if (x->valueint < 0 || x->valueint > 2) err = ESP_ERR_INVALID_ARG;
+        else set_u8("ks_cf", x->valueint);
     }
     // 预设先于地址处理：同一次提交里明确给的地址优先。/ Presets before addresses: an explicit address in the same post wins.
     for (int s = AJ_SRC_OPDS1; s <= AJ_SRC_DAV; s++) {

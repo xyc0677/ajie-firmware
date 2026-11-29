@@ -33,8 +33,9 @@ typedef struct {
     uint8_t autospace;  ///< 中西文之间自动留空 / Automatic gap between CJK and Latin
     uint8_t autofmt;    ///< TXT 自动排版（无块表时）：软换行合并成段、吞掉连续空行 / TXT auto-format (no block table): soft newlines join, blank runs absorbed
     uint8_t indent_em;  ///< 首行缩进字数 + 1（0 = 默认 2 字；1..4 = 0..3 字），仅 indent 为 ON / First-line indent in ems plus 1 (0 = default 2; 1..4 = 0..3), ON only
+    uint8_t no_widow;   ///< 1 = 关闭孤行寡行控制 / 1 turns widow-orphan control off
 } book_layout_style_t;
-#define BOOK_LAYOUT_STYLE_DEFAULT ((book_layout_style_t){ 150, 33, BOOK_INDENT_KEEP, 0, 0, 0, 0, 0, 0, 0, 0, 0 })
+#define BOOK_LAYOUT_STYLE_DEFAULT ((book_layout_style_t){ 150, 33, BOOK_INDENT_KEEP, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })
 /// AJie 生词释义回调：给本段 [lo,hi) 写一行释义（UTF-8，"word 释义 · word 释义"），返回字节数，0 表示没有。
 /// 排版和绘制都会调用，同一段必须每次给出同样的结果；在调用方的绘制锁里执行（主任务或预渲染线程）。
 /// AJie gloss provider: write one gloss line for paragraph [lo,hi) (UTF-8, "word meaning · word meaning") and return
@@ -70,6 +71,9 @@ bool book_layout_build_blocks(const char* utf8, size_t len, const blk_t* blocks,
 bool book_layout_begin_blocks(const char* utf8, size_t len, const blk_t* blocks, size_t count, EpdRect rect, int px);
 /// 最多增加指定页数；失败清空布局，调用方必须停止阅读。/ Add at most the requested pages; failure clears layout and requires ending reading.
 bool book_layout_extend(size_t pages);
+/// AJie：后台排版线程用（调用方须持排版/绘制锁）。返回 1 有进展或已完成，0 遇到插图/释义行需要主线程处理，-1 出错（不释放排版）。
+/// / AJie: for the background layout task (the caller holds the layout/draw lock). 1 progress or done, 0 needs the main task (illustration or gloss rows), -1 error (the layout is kept).
+int book_layout_extend_bg(size_t pages);
 /// 是否完成整章分页。/ Whether the whole chapter has been paginated.
 bool book_layout_complete(void);
 /// 释放页表，不释放原文。/ Free layout storage, never the borrowed text.
