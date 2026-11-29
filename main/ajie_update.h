@@ -22,11 +22,18 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "ajie_update_src.h"
 #include "cJSON.h"
 #include "esp_err.h"
 
 /// 出厂默认清单地址（设置里可改，保存成空串 = 不检查）。/ Factory-default manifest URL (changeable in settings; a saved empty string = no checks).
 #define AJ_UPDATE_DEFAULT_URL "https://veradroid.wenjin.jp/static/ajie/update.json"
+
+/// 备用清单地址：只在使用默认地址、官网取不到时依次尝试（国内常因 Cloudflare 不稳而失败）。用户自己填的地址不加备用。
+/// Fallback manifest URLs: tried in order only while the default URL is in use and the main site cannot be reached
+/// (often the case from mainland China, where Cloudflare is flaky). A user-entered URL gets no fallbacks.
+#define AJ_UPDATE_MIRROR_MANIFEST_1 "https://cdn.jsdmirror.com/gh/xyc0677/ajie-firmware-dist@main/update.json"
+#define AJ_UPDATE_MIRROR_MANIFEST_2 "https://gcore.jsdelivr.net/gh/xyc0677/ajie-firmware-dist@main/update.json"
 
 typedef enum {
     AJ_UPD_IDLE = 0,

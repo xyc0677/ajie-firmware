@@ -3,6 +3,13 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-29 · ajie · AJie 0.12.2
+
+- 在线更新：国内网络也能更新——检查清单和下载固件失败时自动换用 jsDelivr 镜像；网页安装增加镜像入口。
+  Online update: works from mainland China networks too: when the manifest or download fails it falls back to jsDelivr mirrors; the web installer gains mirror buttons.
+- 按键：电源键翻页更跟手，一发现按下就先翻页，查询间隔缩短。
+  Keys: power-key page turns react faster: the page turns as soon as the press is seen and polling is quicker.
+
 ## 2026-11-29 · ajie · AJie 0.12.1
 
 - 传书网页：重做导航，手机端底部 5 个入口、电脑端左侧栏；新增首页仪表盘、新手任务清单与首次引导、功能搜索、书架批量管理与文件夹上传、在线更新页、透明叠图管理和帮助页。

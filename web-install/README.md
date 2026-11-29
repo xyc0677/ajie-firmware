@@ -1,4 +1,4 @@
-# AJie 网页安装包 0.12.1
+# AJie 网页安装包 0.12.2
 
 给小纸 Pico（ESP32-S3，16 MB flash）用的 AJie 固件网页安装包，基于 [ESP Web Tools](https://esphome.github.io/esp-web-tools/)（浏览器 Web Serial）。整个目录可以原样放到任意 HTTPS 静态路径下使用。
 
@@ -7,11 +7,11 @@
 | 文件 | 说明 |
 |---|---|
 | `manifest.json` | ESP Web Tools 清单（芯片 ESP32-S3，五段写入，不擦除） |
-| `firmware/AJie-0.12.1-bootloader.bin` | 写到 0x0 |
-| `firmware/AJie-0.12.1-partition-table.bin` | 写到 0x8000 |
-| `firmware/AJie-0.12.1-app.bin` | 写到 0x10000（ota_0）；也是网页 OTA 升级用的文件 |
-| `firmware/AJie-0.12.1-otadata.bin` | 写到 0xD10000，重置启动槽，保证从刚写入的 ota_0 启动 |
-| `firmware/AJie-0.12.1-assets.bin` | 写到 0xD20000（assets 分区）：资源镜像（内置字体等）；也可以在网页「固件升级」单独上传 |
+| `firmware/AJie-0.12.2-bootloader.bin` | 写到 0x0 |
+| `firmware/AJie-0.12.2-partition-table.bin` | 写到 0x8000 |
+| `firmware/AJie-0.12.2-app.bin` | 写到 0x10000（ota_0）；也是网页 OTA 升级用的文件 |
+| `firmware/AJie-0.12.2-otadata.bin` | 写到 0xD10000，重置启动槽，保证从刚写入的 ota_0 启动 |
+| `firmware/AJie-0.12.2-assets.bin` | 写到 0xD20000（assets 分区）：资源镜像（内置字体等）；也可以在网页「固件升级」单独上传 |
 | `firmware/SHA256SUMS` | 五个文件的 SHA-256 |
 | `index.html` | 可直接用的安装页样例（安装按钮 + 说明 + 截图预览），方块黑白风格 |
 | `preview/*.png` | 12 张界面截图（684×1216 灰度） |
@@ -31,7 +31,7 @@
 
 以后每次发版只需替换 `firmware/` 下五个文件（新版本号，资源镜像来自构建产物 `build/ajie-assets.bin`，改名为 `AJie-x.y.z-assets.bin`）、改 `manifest.json` 的 `version` 和五个 `path`、改 `index.html` 里的版本号和网页 OTA 文件名（程序和资源两个），并更新 `SHA256SUMS`。
 
-## 0.12.1 更新内容（可用于网站更新日志）
+## 0.12.2 更新内容（可用于网站更新日志）
 
 - 阅读：电源键翻页（单击下一页、双击上一页）、点击分区自定义、EPUB 脚注弹窗、阅读背景（方格 / 图片边框）、页脚“本章剩余”提示；TXT 自动排版、两端对齐、避头尾、悬挂标点、字距与行距细档，每本书单独保存。
 - 显示：刷新方式合并为“清晰 / 柔和”两档；残影清理更勤，读完书回首页必清；全局夜间反色模式；小字出字更实；缩图改面积平均，自动色阶、灰阶曲线、抖动可选。

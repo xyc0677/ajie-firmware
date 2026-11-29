@@ -12,7 +12,16 @@ Generate the on-device update manifest dist/update.json from dist/AJie-<ver>-{ap
 Chinese bullets of that version's section in docs/CHANGELOG.md (English lines are ignored), as a "· item" list no longer
 than the device's NOTES_MAX (2048 bytes; 1900 here). Download URLs point at the official site (--base to change).
 
-用法 / Usage: tools/make_update_manifest.py [--ver 0.12.1] [--min-version 0.9.0] [--base URL] [--date YYYY-MM-DD]
+镜像：app / assets 各带 "mirrors": [url,...]（设备在主地址失败时按顺序换用，国内常因官网走 Cloudflare 不稳而需要）。默认镜像是
+GitHub 仓库 xyc0677/ajie-firmware-dist 经 jsDelivr 的两个入口（cdn.jsdmirror.com、gcore.jsdelivr.net），路径里带版本标签
+v<ver>；--mirror-base 可重复指定别的前缀（文件名自动追加），--no-mirrors 不写 mirrors。
+Mirrors: app and assets each carry "mirrors": [url,...] that the device tries in order when the primary URL fails (needed
+from mainland China, where the main site behind Cloudflare is unreliable). The defaults are two jsDelivr entry points of the
+GitHub repo xyc0677/ajie-firmware-dist (cdn.jsdmirror.com, gcore.jsdelivr.net) with the version tag v<ver> in the path;
+--mirror-base may repeat to give other prefixes (the file name is appended); --no-mirrors omits them.
+
+用法 / Usage: tools/make_update_manifest.py [--ver 0.12.2] [--min-version 0.9.0] [--base URL] [--mirror-base URL ...]
+                                            [--no-mirrors] [--date YYYY-MM-DD] [--bootloader-changed]
 """
 import argparse
 import datetime
@@ -82,11 +91,20 @@ def build_notes(items):
     return "\n".join(out)
 
 
+def default_mirror_bases(ver: str):
+    tag = f"v{ver}"
+    return [f"https://cdn.jsdmirror.com/gh/xyc0677/ajie-firmware-dist@{tag}",
+            f"https://gcore.jsdelivr.net/gh/xyc0677/ajie-firmware-dist@{tag}"]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ver", default=project_version())
     ap.add_argument("--min-version", default="0.9.0", help="低于它的版本不能在线升级（分区表不同），默认 0.9.0")
     ap.add_argument("--base", default="https://veradroid.wenjin.jp/static/ajie/firmware")
+    ap.add_argument("--mirror-base", action="append", default=None, metavar="URL",
+                    help="镜像前缀，可重复；默认两个 jsDelivr 入口 / mirror prefix, repeatable; default: two jsDelivr entry points")
+    ap.add_argument("--no-mirrors", action="store_true", help="不写 mirrors 字段 / omit the mirrors field")
     ap.add_argument("--date", default="")
     ap.add_argument("--bootloader-changed", action="store_true",
                     help="引导程序有变化：在线更新带不上它，设备上会提示用户用网页安装重刷 / the bootloader changed; the device tells the user to use the web installer")
@@ -105,6 +123,8 @@ def main():
     app_sha, app_size = sha256_of(app)
     as_sha, as_size = sha256_of(assets)
     base = a.base.rstrip("/")
+    mirror_bases = [] if a.no_mirrors else (a.mirror_base if a.mirror_base is not None else default_mirror_bases(a.ver))
+    mirror_bases = [m.rstrip("/") for m in mirror_bases]
     manifest = {
         "version": a.ver,
         "min_version": a.min_version,
@@ -113,6 +133,9 @@ def main():
         "app": {"url": f"{base}/AJie-{a.ver}-app.bin", "sha256": app_sha, "size": app_size},
         "assets": {"url": f"{base}/AJie-{a.ver}-assets.bin", "sha256": as_sha, "size": as_size, "tag": a.ver},
     }
+    if mirror_bases:
+        manifest["app"]["mirrors"] = [f"{m}/AJie-{a.ver}-app.bin" for m in mirror_bases]
+        manifest["assets"]["mirrors"] = [f"{m}/AJie-{a.ver}-assets.bin" for m in mirror_bases]
     if a.bootloader_changed:
         manifest["bootloader_changed"] = True
     out = a.out or os.path.join(a.dist, "update.json")

@@ -872,7 +872,7 @@ void app_loop_run(const app_loop_config_t* config) {
         const bool pk_on = !menu_open && current->wants_power_clicks && current->on_power_click && current->wants_power_clicks();
         if (!pk_on) s_pk_count = 0;
         if (read_pico_pmu_ready() && !current->holds_pmu
-            && PMU_POLL_DUE(ctx.now_ms - last_lock_poll_ms, pk_on ? 50 : APP_LOCK_POLL_MS)) {
+            && PMU_POLL_DUE(ctx.now_ms - last_lock_poll_ms, pk_on ? 25 : APP_LOCK_POLL_MS)) {
             last_lock_poll_ms = ctx.now_ms;
             PMU_GATE_CLEAR();
             read_pico_pmu_set_click_on_down(pk_on);

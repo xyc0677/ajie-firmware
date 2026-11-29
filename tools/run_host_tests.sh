@@ -20,6 +20,7 @@ TESTS=(
   run_ajie_overlay_host_test.sh
   run_ajie_stats_host_test.sh
   run_ajie_subs_host_test.sh
+  run_ajie_update_host_test.sh
   run_ajie_ui_fast_host_test.sh
   run_book_host_tests.sh
   run_display_host_test.sh

@@ -20,7 +20,7 @@ T=$(mktemp -d)
 mkdir -p "$T/firmware"
 VER=${2:-$(python3 -c "import re;print(re.search(r'PROJECT_VER \"([^\"]+)\"',open('CMakeLists.txt').read()).group(1))")}
 for k in app assets; do ln -s "$PWD/dist/AJie-$VER-$k.bin" "$T/firmware/AJie-$VER-$k.bin"; done
-python3 tools/make_update_manifest.py --ver "$VER" --base "http://$IP:$PORT/firmware" -o "$T/update.json"
+python3 tools/make_update_manifest.py --ver "$VER" --base "http://$IP:$PORT/firmware" --no-mirrors -o "$T/update.json"
 echo
 echo "更新清单地址：http://$IP:$PORT/update.json"
 echo "（Ctrl-C 结束）"

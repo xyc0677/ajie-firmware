@@ -60,6 +60,7 @@ idf_component_register(
         "ajie_reliability.c"
         "ajie_nvs_rescue.c"
         "ajie_update.c"
+        "ajie_update_src.c"
         "apps/app_ajie_diag.c"
         "ajie_webhooks.c"
         "ajie_lunar.c"

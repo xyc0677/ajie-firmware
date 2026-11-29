@@ -27,11 +27,13 @@
 #include "ajie_net.h"
 #include "ajie_reliability.h"
 #include "ajie_session.h"
+#include "ajie_update_src.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -49,8 +51,14 @@ static const char* TAG = "ajie_update";
 #define STAGE_ASSETS STAGE_DIR "/assets.bin"
 #define FILE_CHUNK 16384
 
+_Static_assert(DL_URL_MAX == AJ_UPD_URL_MAX, "mirror buffers share the download URL size");
+#define ATTEMPT_APP_US (300LL * 1000000LL)     ///< 程序每个来源最多下多久 / Longest time per source for the app
+#define ATTEMPT_ASSETS_US (240LL * 1000000LL)  ///< 资源镜像每个来源最多下多久 / Longest time per source for the assets
+
 typedef struct {
     char app_url[DL_URL_MAX], assets_url[DL_URL_MAX];
+    char app_mirrors[AJ_UPD_MAX_MIRRORS][DL_URL_MAX], assets_mirrors[AJ_UPD_MAX_MIRRORS][DL_URL_MAX];
+    int app_nm, assets_nm;
     char app_sha[65], assets_sha[65];
     char assets_tag[24];
     uint32_t app_size, assets_size;
@@ -68,6 +76,8 @@ static plan_t* s_plan;
 static TaskHandle_t s_task;
 static volatile bool s_cancel;
 static volatile bool s_install;  ///< 工作任务做安装而不是检查 / The worker installs instead of checking
+static int64_t s_deadline_us;       ///< 当前来源的截止时间（0 = 不限）/ Deadline of the current source (0 = none)
+static volatile bool s_timed_out;   ///< 当前来源超时了 / The current source timed out
 
 /* ---- 小工具 / Helpers ---- */
 
@@ -239,7 +249,7 @@ bool ajie_update_busy(void) { return s_task != NULL; }
 
 /* ---- 检查 / Check ---- */
 
-static bool copy_part(cJSON* o, char* url, char* sha, uint32_t* size) {
+static bool copy_part(cJSON* o, char* url, char* sha, uint32_t* size, char mirrors[][DL_URL_MAX], int* nm) {
     cJSON* u = cJSON_GetObjectItem(o, "url");
     cJSON* h = cJSON_GetObjectItem(o, "sha256");
     cJSON* s = cJSON_GetObjectItem(o, "size");
@@ -247,18 +257,43 @@ static bool copy_part(cJSON* o, char* url, char* sha, uint32_t* size) {
     snprintf(url, DL_URL_MAX, "%s", u->valuestring);
     snprintf(sha, 65, "%s", h->valuestring);
     *size = cJSON_IsNumber(s) && s->valuedouble > 0 ? (uint32_t)s->valuedouble : 0;
+    // 可选的 "mirrors": 主地址失败时按顺序换用。/ Optional "mirrors": used in order when the primary URL fails.
+    *nm = ajie_upd_parse_mirrors(o, url, mirrors, AJ_UPD_MAX_MIRRORS);
     return true;
 }
 
 static void do_check(void) {
     set_state(AJ_UPD_CHECKING, "正在检查更新…");
-    ajx_req_t q = { .method = "GET", .url = s_url, .max = MANIFEST_MAX, .cancel = &s_cancel, .timeout_ms = 10000 };
+    // 默认地址取不到时依次试备用清单（镜像）；用户自己填的地址不加备用。
+    // With the default URL, fall back to the mirror manifests in turn; a user-entered URL gets none.
+    const char* cand[3];
+    const int nc = ajie_upd_manifest_candidates(s_url, AJ_UPDATE_DEFAULT_URL, AJ_UPDATE_MIRROR_MANIFEST_1,
+                                                AJ_UPDATE_MIRROR_MANIFEST_2, cand);
     ajx_resp_t r = { 0 };
-    esp_err_t err = ajx_request(&q, &r);
-    if (err != ESP_OK || r.status != 200 || !r.body) {
+    int last_status = 0;
+    int tried = 0;
+    bool got = false;
+    for (int i = 0; i < nc && !got && !s_cancel; i++) {
+        if (i > 0) set_state(AJ_UPD_CHECKING, "正在换用镜像…");
+        ajx_req_t q = { .method = "GET", .url = cand[i], .max = MANIFEST_MAX, .cancel = &s_cancel, .timeout_ms = 10000 };
+        memset(&r, 0, sizeof(r));
+        tried++;
+        esp_err_t err = ajx_request(&q, &r);
+        last_status = r.status;
+        if (err == ESP_OK && r.status == 200 && r.body) {
+            cJSON* probe = cJSON_Parse(r.body);  // 内容不是 JSON（被拦截页之类）也换下一个来源 / Not JSON (an interception page ...): next source
+            got = probe != NULL;
+            cJSON_Delete(probe);
+        }
+        if (!got) {
+            ESP_LOGW(TAG, "manifest source %d failed (status %d)", i, r.status);
+            ajx_resp_free(&r);
+        }
+    }
+    if (!got) {
         char m[96];
-        snprintf(m, sizeof(m), r.status ? "取不到更新清单（HTTP %d）" : "连不上更新服务器", r.status);
-        ajx_resp_free(&r);
+        if (last_status) snprintf(m, sizeof(m), "取不到更新清单（HTTP %d，已试 %d 个来源）", last_status, tried);
+        else snprintf(m, sizeof(m), "连不上更新服务器（已试 %d 个来源）", tried);
         set_state(AJ_UPD_FAILED, m);
         return;
     }
@@ -272,9 +307,9 @@ static void do_check(void) {
     cJSON* assets = cJSON_GetObjectItem(j, "assets");
     plan_t p = { 0 };
     bool ok = cJSON_IsString(ver) && ver->valuestring[0] && strlen(ver->valuestring) < 24 && cJSON_IsObject(app) &&
-              copy_part(app, p.app_url, p.app_sha, &p.app_size);
+              copy_part(app, p.app_url, p.app_sha, &p.app_size, p.app_mirrors, &p.app_nm);
     if (ok && cJSON_IsObject(assets)) {
-        ok = copy_part(assets, p.assets_url, p.assets_sha, &p.assets_size);
+        ok = copy_part(assets, p.assets_url, p.assets_sha, &p.assets_size, p.assets_mirrors, &p.assets_nm);
         cJSON* tag = cJSON_GetObjectItem(assets, "tag");
         snprintf(p.assets_tag, sizeof(p.assets_tag), "%s", cJSON_IsString(tag) ? tag->valuestring : ver->valuestring);
         p.has_assets = ok;
@@ -327,6 +362,10 @@ static bool on_progress(uint64_t done, uint64_t total, void* user) {
     uint64_t t = total;
     if (!t && s_plan) t = phase == 1 ? s_plan->app_size : s_plan->assets_size;
     set_progress(phase, t ? (int)(done * 100 / t) : 0);
+    if (s_deadline_us && esp_timer_get_time() > s_deadline_us) {  // 这个来源太慢：放弃，换下一个 / Too slow: give up on this source
+        s_timed_out = true;
+        return false;
+    }
     return !s_cancel;
 }
 
@@ -425,7 +464,8 @@ static esp_err_t file_sha(const char* path, uint8_t out[32], uint32_t* size) {
 // 资源镜像：有 TF 卡先落盘验 sha 再写分区；否则直写、写头前验 sha。返回的 msg 给用户看。
 // Assets: with a card, stage and verify before writing the partition; otherwise write directly and verify before
 // the header. msg is shown to the user.
-static esp_err_t install_assets(char* msg, size_t mn) {
+static esp_err_t install_assets_from(const char* url, char* msg, size_t mn, bool* retry) {
+    *retry = false;
     assets_sink_t s = { .need = AJIE_ASSETS_HDR_SIZE, .total = s_plan->assets_size };
     s.head = heap_caps_malloc(HEAD_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s.head) { snprintf(msg, mn, "内存不足"); return ESP_ERR_NO_MEM; }
@@ -437,11 +477,11 @@ static esp_err_t install_assets(char* msg, size_t mn) {
     if (staged) {
         mkdir("/sdcard/.ajie", 0755);
         mkdir(STAGE_DIR, 0755);
-        err = ajie_https_download(s_plan->assets_url, STAGE_ASSETS, free_bytes, on_progress, (void*)(intptr_t)2);
+        err = ajie_https_download(url, STAGE_ASSETS, free_bytes, on_progress, (void*)(intptr_t)2);
         uint32_t size = 0;
         if (err == ESP_OK) err = file_sha(STAGE_ASSETS, d, &size);
-        if (err != ESP_OK) snprintf(msg, mn, "资源镜像下载失败");
-        else if (!sha_match(d, s_plan->assets_sha)) { err = ESP_ERR_INVALID_CRC; snprintf(msg, mn, "资源镜像校验失败（sha256 不符），未改动"); }
+        if (err != ESP_OK) { snprintf(msg, mn, "资源镜像下载失败"); *retry = true; }
+        else if (!sha_match(d, s_plan->assets_sha)) { err = ESP_ERR_INVALID_CRC; *retry = true; snprintf(msg, mn, "资源镜像校验失败（sha256 不符），未改动"); }
         if (err == ESP_OK) {
             // 校验过了才动分区。/ Touch the partition only after the check.
             s.total = size;
@@ -462,11 +502,11 @@ static esp_err_t install_assets(char* msg, size_t mn) {
         s.hash = true;
         s.sha = psa_hash_operation_init();
         err = psa_hash_setup(&s.sha, PSA_ALG_SHA_256) == PSA_SUCCESS ? ESP_OK : ESP_FAIL;
-        if (err == ESP_OK) err = ajie_https_stream(s_plan->assets_url, assets_sink, &s, on_progress, (void*)(intptr_t)2);
+        if (err == ESP_OK) err = ajie_https_stream(url, assets_sink, &s, on_progress, (void*)(intptr_t)2);
         if (err == ESP_OK && psa_hash_finish(&s.sha, d, 32, &dl) != PSA_SUCCESS) err = ESP_FAIL;
         else if (err != ESP_OK) psa_hash_abort(&s.sha);
-        if (err != ESP_OK) snprintf(msg, mn, "资源镜像下载失败");
-        else if (!sha_match(d, s_plan->assets_sha)) { err = ESP_ERR_INVALID_CRC; snprintf(msg, mn, "资源镜像校验失败（sha256 不符）"); }
+        if (err != ESP_OK) { snprintf(msg, mn, "资源镜像下载失败"); *retry = true; }
+        else if (!sha_match(d, s_plan->assets_sha)) { err = ESP_ERR_INVALID_CRC; *retry = true; snprintf(msg, mn, "资源镜像校验失败（sha256 不符）"); }
     }
     if (err == ESP_OK && !s.begun) { err = ESP_ERR_INVALID_SIZE; snprintf(msg, mn, "资源镜像不完整"); }
     if (err == ESP_OK) {
@@ -475,6 +515,81 @@ static esp_err_t install_assets(char* msg, size_t mn) {
     } else if (s.begun) ajie_assets_write_abort(&s.w);
     free(s.head);
     return err;
+}
+
+typedef struct {
+    char* msg;
+    size_t mn;
+    esp_err_t err;
+    int tried;
+} assets_try_t;
+
+static aj_src_result_t assets_try(const char* url, int index, void* user) {
+    assets_try_t* t = user;
+    if (index > 0) {
+        set_state(AJ_UPD_INSTALLING, "正在换用镜像…");
+        vTaskDelay(pdMS_TO_TICKS(400));  // 让进度页能看到提示 / Let the progress page show the notice
+        set_state(AJ_UPD_INSTALLING, "正在下载资源镜像…");
+    }
+    set_progress(2, 0);
+    s_timed_out = false;
+    s_deadline_us = esp_timer_get_time() + ATTEMPT_ASSETS_US;
+    bool retry = false;
+    t->err = install_assets_from(url, t->msg, t->mn, &retry);
+    s_deadline_us = 0;
+    if (t->err == ESP_OK) return AJ_SRC_OK;
+    ESP_LOGW(TAG, "assets source %d failed: %s%s", index, t->msg, s_timed_out ? " (timeout)" : "");
+    return retry ? AJ_SRC_RETRY : AJ_SRC_ABORT;
+}
+
+// 资源镜像：主地址失败时依次换镜像，每个来源只试一次。/ Assets: on failure switch to the mirrors in turn, one try each.
+static esp_err_t install_assets(char* msg, size_t mn) {
+    assets_try_t t = { .msg = msg, .mn = mn, .err = ESP_FAIL };
+    aj_src_result_t r = ajie_upd_try_sources(s_plan->assets_url, s_plan->assets_mirrors, s_plan->assets_nm, assets_try, &t,
+                                             &t.tried);
+    if (r != AJ_SRC_OK && t.tried > 1 && strlen(msg) + 32 < mn) {
+        char extra[40];
+        snprintf(extra, sizeof(extra), "（已试 %d 个来源）", t.tried);
+        strncat(msg, extra, mn - strlen(msg) - 1);
+    }
+    return t.err;
+}
+
+typedef struct {
+    app_sink_t a;
+    esp_err_t err;
+    bool sha_bad;
+    int tried;
+} app_try_t;
+
+static aj_src_result_t app_try(const char* url, int index, void* user) {
+    app_try_t* t = user;
+    if (index > 0) {
+        set_state(AJ_UPD_INSTALLING, "正在换用镜像…");
+        vTaskDelay(pdMS_TO_TICKS(400));  // 让进度页能看到提示 / Let the progress page show the notice
+        set_state(AJ_UPD_INSTALLING, "正在下载程序…");
+    }
+    if (t->a.begun) esp_ota_abort(t->a.h);  // 上一个来源写了一半：丢掉 / The previous source wrote part of it: drop that
+    t->a.begun = false;
+    t->a.got = 0;
+    t->a.sha = psa_hash_operation_init();
+    set_progress(1, 0);
+    s_timed_out = false;
+    s_deadline_us = esp_timer_get_time() + ATTEMPT_APP_US;
+    esp_err_t err = psa_hash_setup(&t->a.sha, PSA_ALG_SHA_256) == PSA_SUCCESS ? ESP_OK : ESP_FAIL;
+    if (err == ESP_OK) err = ajie_https_stream(url, app_sink, &t->a, on_progress, (void*)(intptr_t)1);
+    s_deadline_us = 0;
+    uint8_t d[32];
+    size_t dl = 0;
+    t->sha_bad = false;
+    if (err == ESP_OK && psa_hash_finish(&t->a.sha, d, 32, &dl) != PSA_SUCCESS) err = ESP_FAIL;
+    else if (err != ESP_OK) psa_hash_abort(&t->a.sha);
+    if (err == ESP_OK && !sha_match(d, s_plan->app_sha)) { err = ESP_ERR_INVALID_CRC; t->sha_bad = true; }
+    t->err = err;
+    if (err == ESP_OK) return AJ_SRC_OK;
+    ESP_LOGW(TAG, "app source %d failed: %s%s", index, esp_err_to_name(err), s_timed_out ? " (timeout)" : "");
+    if (s_cancel || err == ESP_ERR_NO_MEM) return AJ_SRC_ABORT;
+    return AJ_SRC_RETRY;
 }
 
 static void do_install(void) {
@@ -487,27 +602,29 @@ static void do_install(void) {
         set_state(AJ_UPD_FAILED, "当前固件还在试用期，请正常使用 1 分钟后再升级");
         return;
     }
-    app_sink_t a = { .part = esp_ota_get_next_update_partition(NULL), .sha = psa_hash_operation_init() };
-    if (!a.part) { set_state(AJ_UPD_FAILED, "当前分区表不支持在线升级"); return; }
+    app_try_t t = { .a = { .part = esp_ota_get_next_update_partition(NULL) } };
+    if (!t.a.part) { set_state(AJ_UPD_FAILED, "当前分区表不支持在线升级"); return; }
     psa_crypto_init();
-    esp_err_t err = psa_hash_setup(&a.sha, PSA_ALG_SHA_256) == PSA_SUCCESS ? ESP_OK : ESP_FAIL;
-    if (err == ESP_OK) err = ajie_https_stream(s_plan->app_url, app_sink, &a, on_progress, (void*)(intptr_t)1);
-    uint8_t d[32];
-    size_t dl = 0;
-    if (err == ESP_OK && psa_hash_finish(&a.sha, d, 32, &dl) != PSA_SUCCESS) err = ESP_FAIL;
-    else if (err != ESP_OK) psa_hash_abort(&a.sha);
-    if (err != ESP_OK) snprintf(msg, sizeof(msg), s_cancel ? "已取消，旧固件未改动" : "程序下载失败，旧固件未改动");
-    else if (!sha_match(d, s_plan->app_sha)) { err = ESP_ERR_INVALID_CRC; snprintf(msg, sizeof(msg), "程序校验失败（sha256 不符），旧固件未改动"); }
+    // 主地址失败（连接、超时、HTTP 错误、sha256 不符）就依次换镜像，每个来源只试一次。
+    // On failure of the primary URL (connect, timeout, HTTP error, sha256 mismatch) switch to the mirrors, one try each.
+    aj_src_result_t sr = ajie_upd_try_sources(s_plan->app_url, s_plan->app_mirrors, s_plan->app_nm, app_try, &t, &t.tried);
+    esp_err_t err = sr == AJ_SRC_OK ? ESP_OK : (t.err != ESP_OK ? t.err : ESP_FAIL);
+    app_sink_t* ap = &t.a;
+    if (err != ESP_OK) {
+        if (s_cancel) snprintf(msg, sizeof(msg), "已取消，旧固件未改动");
+        else if (t.sha_bad) snprintf(msg, sizeof(msg), "程序校验失败（sha256 不符，已试 %d 个来源），旧固件未改动", t.tried);
+        else snprintf(msg, sizeof(msg), "程序下载失败（已试 %d 个来源），旧固件未改动", t.tried);
+    }
     if (err == ESP_OK) {
-        err = esp_ota_end(a.h);
-        a.begun = false;
+        err = esp_ota_end(ap->h);
+        ap->begun = false;
         if (err != ESP_OK) snprintf(msg, sizeof(msg), "程序镜像无效，旧固件未改动");
     }
     if (err == ESP_OK) {
         // 只接受同一项目、版本与清单一致的程序。/ Accept only the same project with the manifest's version.
         esp_app_desc_t desc;
         const esp_app_desc_t* cur = esp_app_get_description();
-        if (esp_ota_get_partition_description(a.part, &desc) != ESP_OK || strcmp(desc.project_name, cur->project_name)) {
+        if (esp_ota_get_partition_description(ap->part, &desc) != ESP_OK || strcmp(desc.project_name, cur->project_name)) {
             err = ESP_ERR_INVALID_VERSION;
             snprintf(msg, sizeof(msg), "下载的不是 %s 固件，已拒绝", cur->project_name);
         } else if (strcmp(desc.version, s_st.version)) {
@@ -515,13 +632,13 @@ static void do_install(void) {
             snprintf(msg, sizeof(msg), "程序版本（%.20s）与清单（%.20s）不符", desc.version, s_st.version);
         }
     }
-    if (a.begun) esp_ota_abort(a.h);
+    if (ap->begun) esp_ota_abort(ap->h);
     if (err == ESP_OK && s_st.need_assets) {
         set_state(AJ_UPD_INSTALLING, "正在下载资源镜像…");
         set_progress(2, 0);
         err = install_assets(msg, sizeof(msg));
     }
-    if (err == ESP_OK) err = esp_ota_set_boot_partition(a.part);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(ap->part);
     if (err != ESP_OK) {
         if (!msg[0]) snprintf(msg, sizeof(msg), "升级失败：%s", esp_err_to_name(err));
         ESP_LOGW(TAG, "install failed: %s (%s)", msg, esp_err_to_name(err));
@@ -529,7 +646,7 @@ static void do_install(void) {
         return;
     }
     nvs_put_str("done", s_st.version);  // 下次开机据此提示成功或回滚 / Next boot reports success or rollback from this
-    ESP_LOGI(TAG, "update %s written to %s, restarting", s_st.version, a.part->label);
+    ESP_LOGI(TAG, "update %s written to %s, restarting", s_st.version, ap->part->label);
     set_state(AJ_UPD_DONE, "升级完成，正在重启…");
     vTaskDelay(pdMS_TO_TICKS(2500));
     esp_restart();

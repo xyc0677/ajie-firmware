@@ -425,6 +425,10 @@ int read_pico_pmu_take_key_clicks(void) {
                 s_click_ts_last = s_snap.uptime_ms;
                 s_click_ts_valid = s_click_ts_valid < 2 ? s_click_ts_valid + 1 : 2;
                 ESP_LOGI(TAG, "key_state edge click state=%u", (unsigned)s_snap.key_state);
+                // 马上返回让主循环先翻页；事件队列（KEY_DOWN 的确认约 15 ms）留给下一次轮询处理。
+                // Return at once so the loop turns the page first; the event queue (acking KEY_DOWN costs ~15 ms) is handled on the next poll.
+                s_prev_key_state = s_snap.key_state;
+                return lock;
             }
         }
         if (i == 0) s_prev_key_state = s_snap.key_state;
