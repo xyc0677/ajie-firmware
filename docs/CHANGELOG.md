@@ -3,6 +3,11 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.4
+
+- 按键：电源键双击的判定间隔收窄到 260 毫秒，连着翻页时不再误回上一页；设置 → 高级 → 阅读操作新增“电源键双击上一页”开关，关掉后双击只是连翻两页。
+  Keys: the power-key double-click window is narrowed to 260 ms so quick consecutive page turns no longer jump back; Settings → Advanced → Reading controls gains a "Power key double-click = previous" switch, and with it off a double press is just two next-page turns.
+
 ## 2026-11-30 · ajie · AJie 0.14.3
 
 - 屏保：图片比例和屏幕差太多时不再裁剪，改为完整显示（留白边），不会再把封面的书名和两侧文字切掉；休眠画屏保前先整屏刷一次白，避免上一页的字影透在壁纸底下。

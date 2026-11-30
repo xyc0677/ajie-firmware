@@ -165,6 +165,9 @@ bool ajie_prefs_ime_zh(void);
 void ajie_prefs_set_ime_zh(bool on);
 bool ajie_prefs_pwr_turn(void);
 void ajie_prefs_set_pwr_turn(bool on);
+/// 电源键双击 = 上一页（关掉后双击只算两次下一页，不会误回上一页）。/ Power-key double click = previous page (off: two quick presses are just two next-page turns).
+bool ajie_prefs_pwr_dbl(void);
+void ajie_prefs_set_pwr_dbl(bool on);
 /// 传书后按书里的书名和作者给文件改名（默认关）。/ Rename uploaded books from their title and author (off by default).
 bool ajie_prefs_rename_by_title(void);
 void ajie_prefs_set_rename_by_title(bool on);

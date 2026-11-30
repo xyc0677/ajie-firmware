@@ -50,7 +50,7 @@
 
 typedef enum {
     I_STYLE, I_CLOCK, I_TZ, I_HOMEW, I_HOMECARDS, I_SAVER, I_REFMODE, I_REFRESH,
-    I_FONT, I_SIZE, I_ANIM, I_KEYTURN, I_PWRTURN, I_SHAKE,
+    I_FONT, I_SIZE, I_ANIM, I_KEYTURN, I_PWRTURN, I_PWRDBL, I_SHAKE,
     I_AUTO, I_SLEEPMODE, I_PICKUP, I_LOWBAT, I_TCATCH,
     I_FX_FOCUS, I_FX_BREAK, I_FX_DND, I_FX_OFF, I_FX_ON,
     I_WIFI, I_TRANSFER, I_TIME, I_WEREAD, I_LOGOUT, I_NETDIAG,
@@ -118,7 +118,8 @@ static const group_t k_groups[] = {
         { I_OV_PICK, AJ_ICON_SCREENSAVER, "透明图片换图", K_VALUE } }, 10 },
     { "阅读操作", "开书动画与翻页方式", 1,
       { { I_ANIM, AJ_ICON_LIBRARY, "开书动画", K_SWITCH }, { I_KEYTURN, AJ_ICON_CHEVRON, "阅读时按键翻页", K_SWITCH },
-        { I_PWRTURN, AJ_ICON_CHEVRON, "电源键翻页", K_SWITCH }, { I_SHAKE, AJ_ICON_SHAKE, "晃动翻页", K_SWITCH } }, 4 },
+        { I_PWRTURN, AJ_ICON_CHEVRON, "电源键翻页", K_SWITCH }, { I_PWRDBL, AJ_ICON_CHEVRON, "电源键双击上一页", K_SWITCH },
+               { I_SHAKE, AJ_ICON_SHAKE, "晃动翻页", K_SWITCH } }, 5 },
     { "电源与刷新", "唤醒、省电与残影", 1,
       { { I_PICKUP, AJ_ICON_POWER, "拿起唤醒", K_SWITCH }, { I_LOWBAT, AJ_ICON_POWER, "低电量省电", K_SWITCH },
         { I_DEGHOST, AJ_ICON_SCREENSAVER, "去残影（不闪）", K_SWITCH }, { I_SMART, AJ_ICON_REFRESH, "智能刷新", K_SWITCH },
@@ -225,6 +226,7 @@ static bool switch_on(item_id_t id) {
         case I_ACHPOP: return ajie_achievements_popup_enabled();
         case I_KEYTURN: return ajie_prefs_key_turn();
         case I_PWRTURN: return ajie_prefs_pwr_turn();
+        case I_PWRDBL: return ajie_prefs_pwr_dbl();
         case I_NIGHT: return ajie_prefs_night();
         case I_DEGHOST: return ajie_prefs_deghost() != 0;
         case I_SMART: return ajie_prefs_smart_refresh();
@@ -894,6 +896,7 @@ static app_redraw_t activate(app_ctx_t* ctx, item_id_t id) {
         case I_ACHPOP: ajie_achievements_set_popup_enabled(!ajie_achievements_popup_enabled()); break;
         case I_KEYTURN: ajie_prefs_set_key_turn(!ajie_prefs_key_turn()); break;
         case I_PWRTURN: ajie_prefs_set_pwr_turn(!ajie_prefs_pwr_turn()); break;
+        case I_PWRDBL: ajie_prefs_set_pwr_dbl(!ajie_prefs_pwr_dbl()); break;
         case I_IMG_LEVELS: ajie_prefs_set_img_levels(!ajie_prefs_img_levels()); break;
         case I_GENCOV: ajie_prefs_set_gen_cover(!ajie_prefs_gen_cover()); ajie_library_invalidate(); break;
         case I_NDAV: ajie_prefs_set_notes_dav(!ajie_prefs_notes_dav()); break;

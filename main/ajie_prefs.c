@@ -35,6 +35,7 @@ static uint8_t s_ov_bg, s_ov_pos, s_ov_pick;  ///< 透明图片：背景/位置/
 static uint16_t s_ov_idx;                     ///< 透明图片顺序下标 / Transparent picture order index
 static uint8_t s_shelf_view;     ///< 书架视图 / Shelf view
 static uint8_t s_pwr_turn = 1;
+static uint8_t s_pwr_dbl = 1;   ///< 电源键双击 = 上一页 / double click = previous page
 static uint8_t s_ime_zh;  ///< 屏幕键盘上次用的是中文（拼音）模式 / The on-screen keyboard was last in Chinese (pinyin) mode
 static uint8_t s_rename_title;  ///< 传书后按书名改名（默认关）/ Rename uploads from the book title (off by default)
 static uint8_t s_touch_catch = 0;  ///< 刷屏时补发点按（实验，默认关）/ replay taps made during a push (experiment, off)
@@ -237,6 +238,7 @@ void ajie_prefs_init(void) {
     if (nvs_get_u8(h, "ovpick", &v) == ESP_OK && v < 2) s_ov_pick = v;
     { uint16_t w; if (nvs_get_u16(h, "ovidx", &w) == ESP_OK) s_ov_idx = w; }
     if (nvs_get_u8(h, "pwrturn", &v) == ESP_OK) s_pwr_turn = v ? 1 : 0;
+    if (nvs_get_u8(h, "pwrdbl", &v) == ESP_OK) s_pwr_dbl = v ? 1 : 0;
     if (nvs_get_u8(h, "imezh", &v) == ESP_OK) s_ime_zh = v ? 1 : 0;
     if (nvs_get_u8(h, "rnttl", &v) == ESP_OK) s_rename_title = v ? 1 : 0;
     if (nvs_get_u8(h, "tcatch", &v) == ESP_OK) s_touch_catch = v ? 1 : 0;
@@ -412,6 +414,7 @@ void ajie_prefs_reset(void) {
     s_frame_mode = 0; s_frame_style = 0; s_frame_idx = 0;
     s_ov_bg = 0; s_ov_pos = 0; s_ov_pick = 0; s_ov_idx = 0;
     s_pwr_turn = 1;
+    s_pwr_dbl = 1;
     s_ime_zh = 0;
     s_rename_title = 0;
     s_touch_catch = 0;
@@ -496,6 +499,8 @@ bool ajie_prefs_ime_zh(void) { return s_ime_zh != 0; }
 void ajie_prefs_set_ime_zh(bool on) { if ((s_ime_zh != 0) != on) { s_ime_zh = on ? 1 : 0; put("imezh", s_ime_zh); } }
 bool ajie_prefs_pwr_turn(void) { return s_pwr_turn != 0; }
 void ajie_prefs_set_pwr_turn(bool on) { s_pwr_turn = on ? 1 : 0; put("pwrturn", s_pwr_turn); }
+bool ajie_prefs_pwr_dbl(void) { return s_pwr_dbl != 0; }
+void ajie_prefs_set_pwr_dbl(bool on) { s_pwr_dbl = on ? 1 : 0; put("pwrdbl", s_pwr_dbl); }
 bool ajie_prefs_rename_by_title(void) { return s_rename_title != 0; }
 void ajie_prefs_set_rename_by_title(bool on) { s_rename_title = on ? 1 : 0; put("rnttl", s_rename_title); }
 const char* ajie_prefs_device_name(void) { return s_dev_name; }

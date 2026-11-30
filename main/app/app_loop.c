@@ -88,7 +88,7 @@ extern const app_desc_t app_ajie_alert, app_ajie_transfer, app_transfer;
 enum { EDGE_NONE = 0, EDGE_TOP, EDGE_BOTTOM };
 
 #define PK_DOUBLE_MS 1500
-#define PK_GAP_MS 380
+#define PK_GAP_MS 260   // 真正的双击间隔；再长就当作连着翻两页 / a real double click; longer gaps are two separate next-page turns
 static int s_pk_count;
 static int64_t s_pk_deadline;
 static int64_t s_lock_ignore_until_ms;
@@ -910,7 +910,7 @@ void app_loop_run(const app_loop_config_t* config) {
             if (pk_on && clicks > 0 && ctx.now_ms >= s_lock_ignore_until_ms) {
                 // 双击判断用 PMU 自己的按下时间戳，不受刷屏耗时影响：两次按下间隔 <= PK_GAP_MS 才算双击。
                 // Double click is judged on the PMU's own key-down timestamps, so refresh time does not matter: gap <= PK_GAP_MS.
-                const bool dbl = read_pico_pmu_click_gap_ms() <= PK_GAP_MS;
+                const bool dbl = ajie_prefs_pwr_dbl() && read_pico_pmu_click_gap_ms() <= PK_GAP_MS;
                 int dir;
                 if (clicks >= 2) dir = dbl ? -1 : (clicks > 4 ? 4 : clicks);  // 刷新期间攒下的多次按键合并成一次翻 n 页 / presses piled up during a refresh merge into one n-page turn
                 else if (dbl && s_pk_deadline > 0 && ctx.now_ms <= s_pk_deadline) dir = -2;
