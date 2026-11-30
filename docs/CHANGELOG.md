@@ -3,6 +3,11 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.2
+
+- 屏保：“图片”屏保左下角的日期小签改为跟“图片锁屏样式”走，默认（铺满屏幕）整屏只有图片，不再显示日期。
+  Screensaver: the date tile on the "Picture" saver now follows the picture-lock style; by default (Fill) the screen shows the picture alone and no date.
+
 ## 2026-11-30 · ajie · AJie 0.14.1
 
 - 稳定：调试口回复改为在两次推屏之间取样，不再因遍历内存让显示驱动欠载（只影响接电脑做调试的场景）；新增开书欠载复现脚本与真机冒烟测试的等待放宽。

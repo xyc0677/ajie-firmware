@@ -286,7 +286,7 @@ static bool is_image(const char* name) {
     return ext && (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".png"));
 }
 
-// 照片铺满整屏，只在左下角压一块日期签。/ The photo fills the screen with one date tile at the bottom left.
+// 照片铺满整屏；日期签只在“图片锁屏样式”选了叠加时才画。/ The photo fills the screen; the date tile only appears when an overlay style is picked.
 static bool draw_photo(uint8_t* fb) {
     read_pico_sd_info_t info = {0};
     if (read_pico_sd_get_info(&info) != ESP_OK || !info.mounted) return false;
@@ -321,7 +321,9 @@ static bool draw_photo(uint8_t* fb) {
     ui_clear_page(fb);
     blit_fill(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h);
     free(px);
-    {   // 左下角一小块白底日期签。/ A small white date tile at the bottom left.
+    // 日期签跟“图片锁屏样式”走：铺满屏幕（默认）整屏只有图片，不画任何字；选了叠加日期才画。
+    // The date tile follows the picture-lock style: Fill (the default) shows the picture alone; the tile is drawn only when an overlay style is picked.
+    if (ajie_prefs_frame_style() != 0) {   // 左下角一小块白底日期签。/ A small white date tile at the bottom left.
         char d[48];
         date_str(d, sizeof(d));
         const int tw = aj_text_w(28, d, true) + 40;
