@@ -3,6 +3,13 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.1
+
+- 稳定：调试口回复改为在两次推屏之间取样，不再因遍历内存让显示驱动欠载（只影响接电脑做调试的场景）；新增开书欠载复现脚本与真机冒烟测试的等待放宽。
+  Stability: the debug port now samples between panel pushes so it can no longer underrun the display driver (only when debugging over USB); an open-book underrun repro script and more tolerant smoke-test waits are added.
+- 屏保：图片类屏保找不到图片时显示白屏加月亮徽标，不再退回显示日期的诗文页。
+  Screensaver: picture savers with no usable picture show a blank page with a moon badge instead of falling back to the date-and-poem page.
+
 ## 2026-11-30 · ajie · AJie 0.14.0
 
 - 输入：屏幕拼音输入法（设备名称、用户名、待办、书架搜索和新建分类等可输中文）。

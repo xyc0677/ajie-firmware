@@ -125,7 +125,55 @@ bool ajie_debug_take_redraw(void) {
     return r;
 }
 
-void ajie_debug_loop_tick(const app_desc_t* current) { s_current = current; }
+// 堆统计：遍历空闲块要在临界区里持堆锁，若和屏幕推送同时发生，会屏蔽中断让 epdiy 行缓冲欠载（冒烟里开书瞬间约一半次数出现 E 级
+// “line buffer underrun”，根因就是 state 命令在串口任务里和推屏并发取堆）。所以改成由主循环在两次推屏之间取（推屏是主任务同步做的，
+// 主任务在取堆时一定没有在推屏），串口任务只请求并等结果。
+// Heap statistics: walking the free blocks takes the heap lock in a critical section; when that overlaps a panel push it masks
+// interrupts and underruns epdiy's line buffer (in the smoke test about half of the book opens logged an E-level "line buffer
+// underrun" because the state command ran in the serial task concurrently with a push). The main loop now samples between pushes
+// (a push is synchronous in the main task, so the main task is never pushing while it samples); the serial task only asks and waits.
+static volatile bool s_heap_want, s_heap_ready;
+static void heap_read(void);
+static struct { unsigned int_free, int_largest, psram_free, psram_largest; } s_heap;
+
+void ajie_debug_loop_tick(const app_desc_t* current) {
+    s_current = current;
+    if (s_heap_want) {
+        s_heap.int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        s_heap.int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+        s_heap.psram_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        s_heap.psram_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        s_heap_ready = true;
+        s_heap_want = false;
+    }
+}
+
+static void heap_read(void) {
+    s_heap.int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    s_heap.int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    s_heap.psram_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    s_heap.psram_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+}
+
+// 串口任务调用：先请主循环在两次刷屏之间取一次堆统计（遍历堆会关中断，刷屏时做会让 epdiy 行缓冲欠载）。
+// 主循环 1 s 内没来得及（正忙于长操作但没在刷屏）就趁此刻没有刷屏自己取。刷屏中则继续等主循环，最多 3 s。
+// Serial task: ask the main loop for a sample between pushes (a heap walk masks interrupts and starves epdiy's line buffer
+// during a push). If the loop has not got to it within 1 s (busy but not pushing), sample here while no push is running.
+// Otherwise keep waiting for the loop, up to 3 s.
+static bool heap_sample(void) {
+    s_heap_ready = false;
+    s_heap_want = true;
+    for (int i = 0; i < 600 && !s_heap_ready; i++) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+        if (i >= 200 && !s_heap_ready && !display_push_busy()) {
+            s_heap_want = false;
+            heap_read();
+            s_heap_ready = true;
+        }
+    }
+    s_heap_want = false;
+    return s_heap_ready;
+}
 
 /* ---- 命令 / Commands ---- */
 
@@ -146,11 +194,12 @@ static void cmd_state(void) {
     app_book_debug_state(reader, sizeof(reader));
     int cap = 0, rep = 0, drop = 0;
     ajie_touch_catch_stats(&cap, &rep, &drop);
+    const bool have_heap = heap_sample();
     reply("STATE ver=%s up_ms=%lld page=\"%s\" int_free=%u int_largest=%u psram_free=%u psram_largest=%u ghost=%d du_streak=%d "
           "night=%d tcatch=%d/%d/%d queue=%d %s",
           esp_app_get_description()->version, (long long)now_ms(), cur ? cur->title : "?",
-          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-          (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+          have_heap ? s_heap.int_free : 0u, have_heap ? s_heap.int_largest : 0u,
+          have_heap ? s_heap.psram_free : 0u, have_heap ? s_heap.psram_largest : 0u,
           display_ghost_milli(), display_du_streak(), ajie_prefs_night() ? 1 : 0, cap, rep, drop, s_tq_n, reader);
 }
 

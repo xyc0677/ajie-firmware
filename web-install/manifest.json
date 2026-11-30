@@ -1,17 +1,17 @@
 {
   "name": "AJie",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "new_install_prompt_erase": false,
   "new_install_improv_wait_time": 0,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        { "path": "firmware/AJie-0.14.0-bootloader.bin", "offset": 0 },
-        { "path": "firmware/AJie-0.14.0-partition-table.bin", "offset": 32768 },
-        { "path": "firmware/AJie-0.14.0-app.bin", "offset": 65536 },
-        { "path": "firmware/AJie-0.14.0-otadata.bin", "offset": 13697024 },
-        { "path": "firmware/AJie-0.14.0-assets.bin", "offset": 13762560 }
+        { "path": "firmware/AJie-0.14.1-bootloader.bin", "offset": 0 },
+        { "path": "firmware/AJie-0.14.1-partition-table.bin", "offset": 32768 },
+        { "path": "firmware/AJie-0.14.1-app.bin", "offset": 65536 },
+        { "path": "firmware/AJie-0.14.1-otadata.bin", "offset": 13697024 },
+        { "path": "firmware/AJie-0.14.1-assets.bin", "offset": 13762560 }
       ]
     }
   ]

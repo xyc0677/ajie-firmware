@@ -461,3 +461,23 @@ The two epdiy feed tasks run at the maximum priority on both cores, so the downl
 Fixes: the download loop waits (at most 1.5 s) while a panel push is running, and the font store redraws on 5 % steps at most every 4 s. Not verified on the device yet. A fallback to try on hardware: raise the FULL-profile prefill from 32 to 40-48 lines.
 
 **验证方法 / How to verify**：板子连 USB、连 Wi-Fi，应用 → 字体商店下载一个大字体，同时录日志：`python3 tools/display_log_report.py` 或直接 grep `underrun`，应该不再出现 `line queue underrun`，下载耗时变化不大。
+
+## 17. 开书瞬间的行缓冲欠载：根因是调试控制台 `state` 在刷屏时遍历堆 / Underrun at book open: the console `state` walked the heap during a push
+
+**现象 / Symptom**：冒烟里约一半的运行在“打开书”那一刻出现 `E epdiy: line buffer underrun occurred!`，随后 `read_pico_epd_timing.c` 的自适应把像素时钟永久降到 12 MHz（本次开机内）。
+
+**复现 / Repro**：`tools/repro_open_underrun.py`（复位 → 握手 → 循环 N 次“进书架 → 开书 → 回书架”）。关键是 `--poll`：开书后立刻每 0.5 s 发一次 `!aj state`，和冒烟脚本一样。不加 `--poll`（只发 `goto`，不查状态）40 个循环 0 次欠载；加了 `--poll --tour --scale 0.3 --shelf-wait 1.0` 10 个循环 4 次欠载（发生在“正在解析图书…”之后第一次整书推屏前后，日志里欠载总是紧跟一条 `AJ STATE`）。
+
+**根因 / Root cause**：串口任务 `ajie_dbg` 处理 `!aj state` 时调用 `heap_caps_get_largest_free_block()` / `heap_caps_get_free_size()`。这类调用遍历空闲块链表，持堆锁并关中断（临界区）。主任务正在推屏时，epdiy 的 `retrieve_line_isr` 被推迟几十微秒以上，行队列被抽空，就是欠载。和 §16 里 heapdiag 的 30 s 欠载是同一个机制。冒烟开书后立刻轮询 `state`，所以几乎每次都会撞上开书的第一次推屏。设备正常使用中不会有人发 `!aj state`，用户路径不受影响。
+
+**修复 / Fix**（`main/ajie_debug_console.c`，不动 epdiy 与时序参数）：
+1. 串口任务不再自己遍历堆，改为置位 `s_heap_want`，由主循环在 `ajie_debug_loop_tick()`（两次推屏之间）取一次样，串口任务最多等 3 s。
+2. 主循环 1 s 内没取（长操作但没在推屏）且 `display_push_busy()` 为假时，串口任务自己取，保证 `state` 不会因主循环忙而超时；推屏中则继续等主循环。
+3. `tools/smoke/smoke.py`：`state()` 超时 4 s → 5 s，夜间开/关和收尾断言的等待放宽到 25 s。原因：另有一个与欠载无关的现象，安静空闲时板子偶尔隔 4~9 s 才处理一条串口命令（修复前的冒烟日志里就有 4.5 s 的 `state` 间隔；加一点串口日志后就不再出现，疑似 USB-Serial-JTAG 空闲时的响应延迟，未查清）。它只影响调试口回复速度，不影响阅读与翻页，留作后续。
+
+**验证 / Verification**（板子 ESP32-S3，同一本 5 MB EPUB）：
+- 复现脚本 `-n 20 --tour --scale 0.3 --shelf-wait 1.0 --poll --settle 3`：修复前 10 个循环 4 次欠载，修复后 20 个循环 0 次欠载，也没有“pclk back to 12 MHz”。
+- 冒烟脚本连续 5 次：E 级欠载日志 0 次、无 panic、无看门狗；翻页准备耗时 P95 与修复前一致（36 ms 量级，上限 120）。
+- 翻页可见耗时不变（中位约 495 ms）。
+
+**注意 / Notes**：别的地方如果也在推屏期间遍历堆（`ajie_reliability.c`、`ajie_kosync.c`、`weread.c`），同样会欠载；它们目前在主任务或推屏之外跑，没观察到问题，但新增遍历堆的调试代码要遵守“只在 `display_push_busy()` 为假时做”。

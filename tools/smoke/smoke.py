@@ -148,7 +148,11 @@ class Runner:
         return None
 
     def state(self):
-        r = self.cmd("state")
+        # state 会等刷屏结束再取堆（遍历堆关中断，刷屏时做会让 epdiy 欠载），夜间切换这类整屏刷新后可能慢几秒；
+        # 安静空闲时串口命令偶尔也会隔几秒才被处理，所以夜间/收尾的等待给足 25 s。
+        # state waits out a push before sampling the heap (a heap walk masks interrupts and starves epdiy), so it can be slow
+        # after a full-screen night flip; on a quiet idle board a serial command is occasionally handled seconds late, hence 25 s below.
+        r = self.cmd("state", timeout=5.0)
         return parse_state(r) if r and r.startswith("STATE") else None
 
     def wait_state(self, pred, timeout=15.0):
@@ -289,14 +293,14 @@ class Runner:
         self.cmd("goto home")
         time.sleep(2.0)
         self.cmd("night 1")
-        st = self.wait_state(lambda x: x.get("night") == "1", 15.0) or {}
+        st = self.wait_state(lambda x: x.get("night") == "1", 25.0) or {}
         self.check("夜间模式开", st.get("night") == "1", f"night={st.get('night')}")
         self.cmd("night 0")
-        st = self.wait_state(lambda x: x.get("night") == "0", 15.0) or {}
+        st = self.wait_state(lambda x: x.get("night") == "0", 25.0) or {}
         self.check("夜间模式关", st.get("night") == "0", f"night={st.get('night')}")
 
         print("== 收尾断言 / final assertions ==", flush=True)
-        st = self.wait_state(lambda x: "int_free" in x, 12.0) or {}
+        st = self.wait_state(lambda x: "int_free" in x, 25.0) or {}
         try:
             ifree, ilarge = int(st["int_free"]), int(st["int_largest"])
             self.check("内部堆余量", ifree >= th["int_free_min"], f"free {ifree}（下限 {th['int_free_min']}）")
