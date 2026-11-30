@@ -3,6 +3,11 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.3
+
+- 屏保：图片比例和屏幕差太多时不再裁剪，改为完整显示（留白边），不会再把封面的书名和两侧文字切掉；休眠画屏保前先整屏刷一次白，避免上一页的字影透在壁纸底下。
+  Screensaver: pictures whose shape differs a lot from the screen are shown whole (with margins) instead of being cropped, so a cover's title and side text are no longer cut off; a whole-screen white is pushed before the saver so the previous page no longer ghosts under the wallpaper.
+
 ## 2026-11-30 · ajie · AJie 0.14.2
 
 - 屏保：“图片”屏保左下角的日期小签改为跟“图片锁屏样式”走，默认（铺满屏幕）整屏只有图片，不再显示日期。

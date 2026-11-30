@@ -366,7 +366,11 @@ void enter_lock_and_sleep(
         // 不再先跑 3 轮 epd_clear（78 帧，约 0.9 s、三次大闪）。
         // AJie (A7): back_fb is exactly the page on the panel, so paint the saver with one full-pixel GC16 (GC16
         // erases by itself) instead of three epd_clear cycles first (78 frames, about 0.9 s and three big flashes).
+        // 先整屏刷一次白，再画屏保：屏保会在屏上停很久，直接 GC16 盖在上一页上会留下上一页的字影（用户拍到过）。多花约 0.45 s。
+        // First a whole-screen white, then the saver: the saver stays on the panel for a long time, and a single GC16 over the
+        // previous page leaves that page's ghost under it (seen on a photo). It costs about 0.45 s more.
         epd_hl_set_all_white(hl);
+        guard_draw_result(hl, update_display_full(hl));
         ajie_stats_flush();
         ajie_screensaver_draw(framebuffer, lock_4bpp_bin_start);
         guard_draw_result(hl, update_display_full(hl));

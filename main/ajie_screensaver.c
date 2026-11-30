@@ -116,6 +116,16 @@ static void blit_fill(uint8_t* fb, EpdRect r, const uint8_t* src, int sw, int sh
     free(row);
 }
 
+
+// 图片和屏幕比例差太多时，居中裁剪会切掉太多（封面的书名、两侧文字被切掉），改成完整显示（白边）。
+// When the picture's shape differs a lot from the screen, a center-crop cuts too much (a cover's title and side text get chopped), so show it whole with white margins.
+static bool photo_crop_ok(int w, int h) {
+    if (w <= 0 || h <= 0) return true;
+    const double sa = (double)AJ_W / (double)AJ_H, ia = (double)w / (double)h;
+    const double kept = ia > sa ? sa / ia : ia / sa;  // 裁剪后保留的比例 / fraction kept after cropping
+    return (1.0 - kept) <= 0.12;
+}
+
 // 没有封面图时的封面：整块黑，书名白字居中。/ Cover without an image: solid black with the title in white.
 static void plain_cover(uint8_t* fb, EpdRect r, const char* title) {
     aj_fill(fb, r, AJ_INK);
@@ -319,7 +329,8 @@ static bool draw_photo(uint8_t* fb) {
     free(data);
     if (!ok) { ESP_LOGW(TAG, "decode failed: %s", path); return false; }
     ui_clear_page(fb);
-    blit_fill(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h);
+    if (photo_crop_ok(w, h)) blit_fill(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h);
+    else aj_photo_blit(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h, false);
     free(px);
     // 日期签跟“图片锁屏样式”走：铺满屏幕（默认）整屏只有图片，不画任何字；选了叠加日期才画。
     // The date tile follows the picture-lock style: Fill (the default) shows the picture alone; the tile is drawn only when an overlay style is picked.

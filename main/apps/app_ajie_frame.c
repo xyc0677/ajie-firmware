@@ -673,7 +673,12 @@ bool ajie_frame_saver_draw(uint8_t* fb) {
     uint16_t w, h;
     if (!path[0] || !aj_photo_load(path, &px, &w, &h)) return false;
     ui_clear_page(fb);
-    aj_photo_blit(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h, !s_cfg.fit);
+    {   // 比例差太多时不裁剪，改完整显示。/ Do not crop when the shape differs a lot; show it whole.
+        const double sa = (double)AJ_W / (double)AJ_H, ia = (double)w / (double)h;
+        const double kept = ia > sa ? sa / ia : ia / sa;
+        const bool crop_ok = (1.0 - kept) <= 0.12;
+        aj_photo_blit(fb, (EpdRect){ 0, 0, AJ_W, AJ_H }, px, w, h, !s_cfg.fit && crop_ok);
+    }
     free(px);
     // 铺满：整屏只有图片，没有任何标签。叠加：只在底边贴一行小字日期时间，白底刚好包住这一行。
     // Fill: the picture alone, no tag. Overlay: one small date/time line flush with the bottom edge on a tight white strip.
