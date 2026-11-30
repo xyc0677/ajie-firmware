@@ -20,7 +20,7 @@ from mainland China, where the main site behind Cloudflare is unreliable). The d
 GitHub repo xyc0677/ajie-firmware-dist (cdn.jsdmirror.com, gcore.jsdelivr.net) with the version tag v<ver> in the path;
 --mirror-base may repeat to give other prefixes (the file name is appended); --no-mirrors omits them.
 
-用法 / Usage: tools/make_update_manifest.py [--ver 0.14.4] [--min-version 0.9.0] [--base URL] [--mirror-base URL ...]
+用法 / Usage: tools/make_update_manifest.py [--ver 0.14.5] [--min-version 0.9.0] [--base URL] [--mirror-base URL ...]
                                             [--no-mirrors] [--date YYYY-MM-DD] [--bootloader-changed]
 """
 import argparse

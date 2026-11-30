@@ -6,7 +6,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # "Trim" the build. Include the minimal set of components, main, and anything it depends on.
 idf_build_set_property(MINIMAL_BUILD ON)
 # AJie：基于小纸 Pico 官方固件的方块桌面固件。/ AJie: Blocks-launcher firmware based on the Read Pico factory firmware.
-set(PROJECT_VER "0.14.4")
+set(PROJECT_VER "0.14.5")
 project(AJie)
 
 # 固件描述时间统一为 UTC，与概览页标识一致；保留已有编译缓存启动器。

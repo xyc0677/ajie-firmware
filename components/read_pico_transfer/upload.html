@@ -239,7 +239,7 @@ details.faq2{border-top:1px solid var(--line);padding:12px 0}details.faq2 summar
 <div id="editor" class="card" hidden>
 <div class="head"><b id="editName"></b><span id="editCount"></span></div>
 <div class="frame"><canvas id="crop" width="563" height="1000" aria-label="拖动调整位置"></canvas></div>
-<div class="zoom"><i class="ic i-find"></i><input id="zoom" type="range" min="1" max="3" step="0.01" value="1" aria-label="缩放"></div>
+<div class="zoom"><i class="ic i-find"></i><input id="zoom" type="range" min="0.3" max="3" step="0.01" value="1" aria-label="缩放：向左缩小到完整显示，向右放大"><button id="zoomFit" type="button" class="btn ghost" style="padding:6px 12px">完整显示</button><button id="zoomFill" type="button" class="btn ghost" style="padding:6px 12px">铺满</button></div>
 <div class="acts"><button id="skipImg" type="button" class="btn ghost">跳过</button><button id="useImg" type="button" class="btn">上传</button></div>
 <button id="useAll" type="button" class="btn ghost wide" hidden>其余居中全部上传</button>
 </div>
@@ -671,7 +671,15 @@ async function loadSavers(){
   $('gallery').replaceChildren();
   for(const it of savers){const t=el('div','tile'),img=el('img');img.loading='lazy';img.alt=it.name;img.src='/screensaver?name='+enc(it.name)+'&v='+it.size;t.title=it.name+' · '+size(it.size);t.append(img);iconButton(t,'删除','i-del',()=>removeSaver(it));$('gallery').append(t);}
 }
-async function removeSaver(it){if(busy||!confirm('删除这张屏保图片？\n\n'+it.name))return;lock(true);let ok=false;try{const r=await request('/screensaver?name='+enc(it.name),{method:'DELETE'});if(r.status!==200)throw Error(r.body.error||'删除失败');ok=true;}catch(e){$('saverState').textContent=e.message;}finally{lock(false);}if(ok){await loadSavers().catch(e=>$('saverState').textContent=e.message);info().catch(()=>{});}}
+async function removeSaver(it){
+  if(!confirm('删除这张屏保图片？\n\n'+it.name))return;
+  // 先把这一张从页面上拿掉，再让设备删文件；不再整页重新加载（重载会把所有图片再从设备拉一遍，很慢）。
+  // Take the tile off the page first, then ask the device to delete; no full reload (that re-fetches every picture from the device and is slow).
+  const tiles=Array.from($('gallery').children),idx=savers.indexOf(it);
+  if(idx>=0){savers.splice(idx,1);if(tiles[idx])tiles[idx].remove();$('saverState').textContent=savers.length?'共 '+savers.length+' 张':'还没有屏保图片';}
+  try{const r=await request('/screensaver?name='+enc(it.name),{method:'DELETE'});if(r.status!==200)throw Error(r.body.error||'删除失败');info().catch(()=>{});}
+  catch(e){$('saverState').textContent=e.message+'（正在刷新）';await loadSavers().catch(()=>{});}
+}
 function uniqueName(original){
   let base=original.replace(/\.[^.]*$/,'').replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g,'_').replace(/\.{2,}/g,'.').replace(/^[.\s]+|[.\s]+$/g,''),cut='';
   for(const ch of base){if(new TextEncoder().encode(cut+ch).length>100)break;cut+=ch;}base=cut||'image';
@@ -680,9 +688,14 @@ function uniqueName(original){
   pendingNames.add(name.toLowerCase());return name;
 }
 const clamp=v=>Math.min(1,Math.max(0,v));
-function geometry(){const iw=edit.img.naturalWidth,ih=edit.img.naturalHeight;let w=iw,h=iw*SH/SW;if(h>ih){h=ih;w=ih*SW/SH;}w/=crop.z;h/=crop.z;return [(iw-w)*crop.x,(ih-h)*crop.y,w,h,iw,ih];}
+// 版面：s0 = 铺满（裁剪）所需缩放，z=1 即铺满；z<1 缩小到完整显示（留白边），z>1 放大。
+// Layout: s0 is the cover scale, z=1 fills the screen (cropped), z<1 zooms out to show the whole picture with margins, z>1 zooms in.
+function layout(){const iw=edit.img.naturalWidth,ih=edit.img.naturalHeight,s0=Math.max(SW/iw,SH/ih),s=s0*crop.z;return {iw,ih,s0,dw:iw*s,dh:ih*s};}
+function fitRatio(){const iw=edit.img.naturalWidth,ih=edit.img.naturalHeight;return Math.min(SW/iw,SH/ih)/Math.max(SW/iw,SH/ih);}
 function drawCrop(canvas,gray){
-  const c=canvas.getContext('2d'),[sx,sy,w,h]=geometry();c.fillStyle='#fff';c.fillRect(0,0,SW,SH);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(edit.img,sx,sy,w,h,0,0,SW,SH);
+  const c=canvas.getContext('2d'),L=layout();c.fillStyle='#fff';c.fillRect(0,0,SW,SH);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
+  const dx=L.dw>=SW?-(L.dw-SW)*crop.x:(SW-L.dw)/2,dy=L.dh>=SH?-(L.dh-SH)*crop.y:(SH-L.dh)/2;
+  c.drawImage(edit.img,0,0,L.iw,L.ih,dx,dy,L.dw,L.dh);
   if(gray){const d=c.getImageData(0,0,SW,SH),p=d.data;for(let i=0;i<p.length;i+=4){const v=(p[i]*77+p[i+1]*150+p[i+2]*29)>>8;p[i]=p[i+1]=p[i+2]=v;}c.putImageData(d,0,0);}
 }
 function exportImage(){return new Promise((resolve,reject)=>{const c=el('canvas');c.width=SW;c.height=SH;drawCrop(c,true);const go=q=>c.toBlob(b=>{if(!b)return reject(Error('浏览器无法生成 JPG'));if(b.size>(policy.screensaver_limit||2097152)&&q>.5)return go(q-.15);resolve(b);},'image/jpeg',q);go(.85);});}
@@ -694,7 +707,7 @@ async function nextImage(){
   if(edit)URL.revokeObjectURL(edit.url);edit=null;
   while(editQueue.length){const file=editQueue.shift();try{edit=await loadImage(file);break;}catch(e){imageFailed(file,e.message);}}
   $('editor').hidden=!edit;if(!edit)return;
-  crop={x:.5,y:.5,z:1};$('zoom').value='1';$('editName').textContent=edit.file.name;editCount();drawCrop($('crop'),false);
+  const fr=fitRatio();crop={x:.5,y:.5,z:fr<.88?fr:1};$('zoom').min=String(Math.min(fr,1));$('zoom').value=String(crop.z);$('editName').textContent=edit.file.name;editCount();drawCrop($('crop'),false);
 }
 async function useImage(){
   if(!edit)return;const source=edit.file;
@@ -702,11 +715,13 @@ async function useImage(){
 }
 $('useImg').onclick=async()=>{await useImage();await nextImage();};
 $('skipImg').onclick=()=>nextImage();
-$('useAll').onclick=async()=>{const rest=editQueue.splice(0);await useImage();for(const file of rest){if(edit)URL.revokeObjectURL(edit.url);try{edit=await loadImage(file);crop={x:.5,y:.5,z:1};await useImage();}catch(e){imageFailed(file,e.message);edit=null;}}await nextImage();};
+$('useAll').onclick=async()=>{const rest=editQueue.splice(0);await useImage();for(const file of rest){if(edit)URL.revokeObjectURL(edit.url);try{edit=await loadImage(file);{const fr=fitRatio();crop={x:.5,y:.5,z:fr<.88?fr:1};}await useImage();}catch(e){imageFailed(file,e.message);edit=null;}}await nextImage();};
 $('zoom').oninput=()=>{crop.z=+$('zoom').value;if(edit)drawCrop($('crop'),false);};
+$('zoomFit').onclick=()=>{if(!edit)return;crop.z=Math.min(fitRatio(),1);$('zoom').value=String(crop.z);crop.x=crop.y=.5;drawCrop($('crop'),false);};
+$('zoomFill').onclick=()=>{if(!edit)return;crop.z=1;$('zoom').value='1';drawCrop($('crop'),false);};
 let drag=null;
 $('crop').onpointerdown=e=>{if(!edit)return;drag={x:e.clientX,y:e.clientY,cx:crop.x,cy:crop.y};if($('crop').setPointerCapture)$('crop').setPointerCapture(e.pointerId);};
-$('crop').onpointermove=e=>{if(!drag||!edit)return;const [,,w,h,iw,ih]=geometry(),k=w/($('crop').clientWidth||1);crop.x=iw>w+.5?clamp(drag.cx-(e.clientX-drag.x)*k/(iw-w)):.5;crop.y=ih>h+.5?clamp(drag.cy-(e.clientY-drag.y)*k/(ih-h)):.5;drawCrop($('crop'),false);};
+$('crop').onpointermove=e=>{if(!drag||!edit)return;const L=layout(),k=SW/($('crop').clientWidth||1);crop.x=L.dw>SW+.5?clamp(drag.cx-(e.clientX-drag.x)*k/(L.dw-SW)):.5;crop.y=L.dh>SH+.5?clamp(drag.cy-(e.clientY-drag.y)*k/(L.dh-SH)):.5;drawCrop($('crop'),false);};
 $('crop').onpointerup=$('crop').onpointercancel=()=>{drag=null;};
 function tab(name){current=name;for(const t of TABS){$('tab-'+t).className=t===name?'on':'';$('tab-'+t).ariaSelected=String(t===name);$('pane-'+t).hidden=t!==name;}try{localStorage.setItem('ajie-tab',name);}catch(e){}if(name==='saver'&&policy&&policy.screensaver_enabled)loadSavers().catch(e=>$('saverState').textContent=e.message);if(name==='stats')loadStats().catch(e=>$('statsState').textContent=e.message);if(name==='notes')loadNotes().catch(e=>$('notesState').textContent=e.message);if(name==='plan')loadPlan();if(name==='life')loadLife();if(name==='device'||name==='net'||name==='upd'||name==='tools'){loadSettings().catch(e=>toast(e.message,true));loadCountdown().catch(e=>toast(e.message,true));loadExt().catch(e=>toast(e.message,true));loadFirmware().catch(e=>$('fwHint').textContent=e.message);loadCrash().catch(e=>$('crashInfo').textContent=e.message);loadShots().catch(e=>$('shInfo').textContent=e.message);}if(window.onTab)onTab(name);}
 for(const t of TABS)$('tab-'+t).onclick=()=>tab(t);

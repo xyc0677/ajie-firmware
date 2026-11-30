@@ -3,6 +3,11 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.5
+
+- 传书网页：屏保图片上传时可以缩小到“完整显示”（留白边）也可以放大，新增“完整显示”和“铺满”两个按钮，比例差很多的图默认完整显示；删除屏保图片不再整页重新加载，点击后立即消失，删得快。
+  Transfer page: the screensaver upload editor can zoom out to show the whole picture (with margins) as well as zoom in, with Fit and Fill buttons, and pictures of a very different shape start fitted; deleting a screensaver picture no longer reloads the whole gallery, the tile disappears at once.
+
 ## 2026-11-30 · ajie · AJie 0.14.4
 
 - 按键：电源键双击的判定间隔收窄到 260 毫秒，连着翻页时不再误回上一页；设置 → 高级 → 阅读操作新增“电源键双击上一页”开关，关掉后双击只是连翻两页。
