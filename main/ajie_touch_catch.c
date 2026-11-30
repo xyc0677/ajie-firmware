@@ -31,12 +31,19 @@ static int s_captured, s_replayed, s_dropped;
 static void catch_task(void* arg) {
     (void)arg;
     bool down = false;
+    // armed：本次推屏里已经看到过“没有手指”，之后出现的按下才是这次推屏期间新按的。推屏一开始手指就在屏上的（正是触发这次推屏的那一下，
+    // 主循环已经处理过），不能算新点按，否则会被补发成第二次，表现为输入密码时一个键打出两个字符。
+    // armed: a "no finger" has been seen in this push, so a press that comes later was made during the push. A finger already
+    // on the panel when the push starts is the press that triggered it (the main loop already handled it) and must not count as
+    // a new tap, or it is replayed as a second one: one key typing two characters in the password page.
+    bool armed = false;
     uint16_t x0 = 0, y0 = 0, lx = 0, ly = 0;
     int64_t t0 = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
-        if (!ajie_prefs_touch_catch() || s_tp == NULL) { down = false; continue; }
+        if (!ajie_prefs_touch_catch() || s_tp == NULL) { down = false; armed = false; continue; }
         if (!display_push_busy()) {
+            armed = false;
             // 推屏结束时手指还按着：放弃，主循环自己读。/ The finger is still down when the push ended: drop it, the loop reads it itself.
             if (down) { ++s_dropped; down = false; }
             continue;
@@ -44,9 +51,10 @@ static void catch_task(void* arg) {
         cst836u_touch_t t;
         if (cst836u_read(s_tp, &t) != ESP_OK) continue;
         const int64_t now = esp_timer_get_time() / 1000;
+        if (!(t.touched && t.count >= 1)) armed = true;
         if (t.touched && t.count == 1) {
-            if (!down) { down = true; x0 = t.x; y0 = t.y; t0 = now; s_pending = false; }
-            lx = t.x; ly = t.y;
+            if (!down && armed) { down = true; x0 = t.x; y0 = t.y; t0 = now; s_pending = false; }
+            if (down) { lx = t.x; ly = t.y; }
         } else if (down) {
             down = false;
             const int moved = abs((int)lx - (int)x0) + abs((int)ly - (int)y0);

@@ -3,6 +3,11 @@
 按日期和作者简述对用户可见的功能变化；详细实现历史见 Git。使用方法见 [README](../README.zh-CN.md)。
 User-visible changes by date and author; Git retains implementation history. See [README](../README.md) for usage.
 
+## 2026-11-30 · ajie · AJie 0.14.6
+
+- 触摸：修复输入 Wi‑Fi 密码等场景一次点按打出两个字符的问题（“刷屏时补发点按”不再把触发刷屏的那一下当成新点按补发）。
+  Touch: fixes one tap typing two characters (e.g. in the Wi‑Fi password page); the replay-tap-during-refresh option no longer replays the very press that started the refresh.
+
 ## 2026-11-30 · ajie · AJie 0.14.5
 
 - 传书网页：屏保图片上传时可以缩小到“完整显示”（留白边）也可以放大，新增“完整显示”和“铺满”两个按钮，比例差很多的图默认完整显示；删除屏保图片不再整页重新加载，点击后立即消失，删得快。
